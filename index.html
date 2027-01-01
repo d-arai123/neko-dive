@@ -1,0 +1,1694 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#15161c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="ねこ(仮)">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<title>猫が街を走り抜けるゲーム 遊べる試作</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #15161c; color: #e9e9ee; overflow: hidden;
+    font-family: -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+  #wrap { position: relative; max-width: 520px; margin: 0 auto; height: 100%; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  .ov { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(10, 10, 16, 0.42); }
+  .ov[hidden] { display: none; }
+  .ov.top { align-items: flex-start; padding-top: 7vh; background: rgba(10, 10, 16, 0.18); }   /* 結果の画面は上に寄せて、毛づくろいする猫が見えるようにする */
+  .card { background: rgba(21, 22, 28, 0.92); border: 1px solid #4a4e60; border-radius: 14px; padding: 20px 20px 14px; max-width: 330px; width: 100%; text-align: center; }
+  .card h1 { font-size: 19px; margin: 0 0 10px; }
+  .card li, .card td { font-size: 14px; line-height: 1.7; text-align: left; }
+  .card ul { padding-left: 1.2em; margin: 6px 0 14px; }
+  .card table { width: 100%; border-collapse: collapse; margin: 4px 0 6px; }
+  .card td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  .big { font-size: 36px; font-weight: 700; margin: 2px 0 12px; font-variant-numeric: tabular-nums; }
+  #go { font-size: 17px; padding: 12px 30px; border-radius: 999px; border: 0; background: #f4d44a; color: #15161c; font-weight: 700; }
+  .small { font-size: 12px; color: #a9abb8; margin: 12px 0 0; line-height: 1.6; }
+  .row2 { display: flex; gap: 10px; justify-content: center; margin: 0 0 16px; }
+  .sub { font-size: 14px; padding: 9px 16px; border-radius: 999px; border: 1px solid #5a5f74; background: #24262f; color: #e9e9ee; }
+  .sub.on { background: #e9e9ee; color: #15161c; border-color: #e9e9ee; font-weight: 700; }
+  .lbl { font-size: 12px; color: #a9abb8; margin: 0 0 6px; }
+  #pauseBtn { position: absolute; top: 10px; right: 10px; width: 46px; height: 46px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.35); background: rgba(21, 22, 28, 0.55); color: #fff; font-size: 17px; font-weight: 700; letter-spacing: 2px; padding: 0 0 0 2px; }
+  #pauseBtn[hidden] { display: none; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="cv"></canvas>
+  <button id="pauseBtn" aria-label="一時停止" hidden>II</button>
+  <div id="ov" class="ov">
+    <div class="card">
+      <h1 id="ovTitle"></h1>
+      <div id="ovBody"></div>
+      <button id="go">走り出す</button>
+      <p class="small">遊べる試作。見た目と音はすべて仮です。音が出ます(一時停止の画面で消せます)。</p>
+    </div>
+  </div>
+</div>
+<script>
+'use strict';
+/*
+ * 遊べる試作: 街を進む、左右に動く、ジャンプ(2段・回転)、すべり込み、壁キック、街の猫が仲間になる、当たると離れる、
+ * アイテム(にぼし・またたび・鈴)、ギリギリの振り向き、まっしぐら、一時停止、効果音。
+ * 猫の動きと街並みは cat-motion.html(猫の動きの試作)と同じ物。遊びの仕組みは、このファイルの最後の方にある。
+ * 猫は、絵の素材を使わず、骨組みをプログラムで動かしている。
+ * 単位は cm。x=右、y=上、z=進む向き(画面の奥)。
+ * 足は「地面についている間は地面に対して滑らない」ように動かしている(selfCheck で確認できる)。
+ */
+const TAU = Math.PI * 2, DEG = Math.PI / 180;
+const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
+const lerp = (a, b, t) => a + (b - a) * t;
+const frac = x => x - Math.floor(x);
+const ease = u => u * u * (3 - 2 * u);
+const V3 = (x, y, z) => ({ x, y, z });
+const add = (a, b) => V3(a.x + b.x, a.y + b.y, a.z + b.z);
+const sub = (a, b) => V3(a.x - b.x, a.y - b.y, a.z - b.z);
+const mul = (a, k) => V3(a.x * k, a.y * k, a.z * k);
+const dot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
+const cross = (a, b) => V3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+const len = a => Math.hypot(a.x, a.y, a.z);
+const norm = a => { const l = len(a) || 1e-9; return V3(a.x / l, a.y / l, a.z / l); };
+const mix = (a, b, t) => V3(lerp(a.x, b.x, t), lerp(a.y, b.y, t), lerp(a.z, b.z, t));
+
+// ---- 体の寸法(cm) ----
+const HIP_H = 24, SH_H = 21, BODY = 30;
+const FEMUR = 10.5, TIBIA = 12.8, META = 8.5;   // 後ろ足: もも、すね、かかとから先
+const HUM = 10.8, RAD = 12.7, CARP = 3.8;         // 前足: 上腕、前腕、手首から先
+
+// ---- 足の運び(速さ 0〜1 に対する設定)。o は [左後, 左前, 右後, 右前] の出す順番 ----
+// f=1秒あたりの歩数、d=足が地面についている割合、s=地面についている間に足が後ろへ動く距離
+const KEYS = [
+  { v: 0.00, f: 1.1, d: 0.68, s: 16, l: 2.2, o: [0, 0.25, 0.50, 0.75], sp: 0.0, bob: 0.3, tu: 1.0 },
+  { v: 0.22, f: 1.9, d: 0.62, s: 22, l: 2.8, o: [0, 0.22, 0.50, 0.72], sp: 0.0, bob: 0.5, tu: 0.9 },
+  { v: 0.40, f: 2.7, d: 0.48, s: 26, l: 3.5, o: [0, 0.50, 0.50, 1.00], sp: 0.1, bob: 1.0, tu: 0.4 },
+  { v: 0.60, f: 3.5, d: 0.30, s: 26, l: 5.0, o: [0, 0.55, 0.10, 1.42], sp: 0.7, bob: 1.6, tu: 0.05 },
+  { v: 0.80, f: 4.4, d: 0.22, s: 28, l: 6.0, o: [0, 0.57, 0.08, 1.45], sp: 1.0, bob: 2.0, tu: 0.0 },
+  { v: 1.00, f: 5.3, d: 0.1, s: 28, l: 7.0, o: [0, 0.56, 0.07, 1.45], sp: 1.0, bob: 2.4, tu: 0.0 }   // 本物の猫の最高速(時速48km前後)より少し速い
+];
+const V_TOP = 28 * 5.3 / 0.1;   // いちばん速いときの速さ(cm/秒)
+function gaitAt(v) {
+  v = clamp(v, 0, 1);
+  let i = 0;
+  while (i < KEYS.length - 2 && v > KEYS[i + 1].v) i++;
+  const a = KEYS[i], b = KEYS[i + 1], t = clamp((v - a.v) / (b.v - a.v), 0, 1);
+  const g = {};
+  for (const k of ['f', 'd', 's', 'l', 'sp', 'bob', 'tu']) g[k] = lerp(a[k], b[k], t);
+  g.o = a.o.map((x, j) => lerp(x, b.o[j], t));
+  g.V = g.s * g.f / g.d;   // 地面に対する速さ(cm/秒)。足が滑らない速さ
+  return g;
+}
+function gaitName(v) {
+  return v < 0.11 ? '忍び足' : v < 0.31 ? '歩く' : v < 0.5 ? '小走り' : v < 0.7 ? '走る' : v < 0.9 ? '全力疾走' : '猛ダッシュ';
+}
+
+// 2本の骨で根元から目標まで届かせる(ひざ・ひじの位置を求める)
+function ik(root, target, a, b, hint) {
+  const d0 = sub(target, root), dist = len(d0);
+  const d = clamp(dist, Math.abs(a - b) + 0.01, a + b - 0.01);
+  const dir = norm(d0);
+  const cosA = clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1);
+  const n = norm(sub(hint, mul(dir, dot(hint, dir))));
+  return add(root, add(mul(dir, a * cosA), mul(n, a * Math.sqrt(1 - cosA * cosA))));
+}
+
+const SIDE = [-1, -1, 1, 1];           // 左後, 左前, 右後, 右前
+const HIND = [true, false, true, false];
+function footWidth(i, g) { return SIDE[i] * (HIND[i] ? 3.2 + 1.5 * g.sp : 2.6 + 1.2 * g.sp); }
+function footDuty(i, g) { return HIND[i] ? g.d : g.d * 0.9; }
+
+// 足先の通り道(体から見た前後の位置 z と高さ y)。p は足1本の進み具合(0〜1)。
+// 接地中は一定の速さで後ろへ動く。離れる瞬間と着く瞬間に、速さが急に変わらないようにつないでいる
+function footPath(p, d, s, l) {
+  if (p < d) { const u = p / d; return { z: s * (0.5 - u), y: 0, st: true, u, th: Math.PI * u }; }
+  const sw = 1 - d, w = p - d, u = w / sw, v0 = s / d;
+  const e = Math.min(E_TRAIL * s, 0.07 * sw * v0), ta = 2 * e / v0;   // 離れた後・着く前に後ろへ流れる距離と時間
+  let z;
+  if (w < ta) { const q = w / ta; z = -s / 2 - e * (2 * q - q * q); }
+  else if (w > sw - ta) { const q = (sw - w) / ta; z = s / 2 + e * (2 * q - q * q); }
+  else z = lerp(-s / 2 - e, s / 2 + e, ease((w - ta) / (sw - 2 * ta)));
+  const sn = Math.sin(Math.PI * u);
+  return { z, y: l * sn * sn, st: false, u, th: Math.PI * (1 + u) };
+}
+const E_TRAIL = 0.1;
+
+/*
+ * ある瞬間の姿勢を計算する。
+ * phi: 歩みの進み具合(0〜1で1歩)、g: 足の運びの設定、c: 体の横位置など
+ * c.air(0〜1)が大きいほど、足の運びをやめて「空中の姿勢」に近づく。c.airPh は 0=跳んだ直後、1=着地の直前
+ */
+function pose(phi, g, c) {
+  const sp = g.sp, air = c.air || 0, ph = c.airPh || 0, crouch = c.crouch || 0, gnd = 1 - air;
+  const flex = lerp(sp * Math.cos(TAU * phi), lerp(-1, 0.7, ph), air);   // 背中の丸まり(+で丸まる、-で伸びる)
+  const dyh = gnd * g.bob * ((1 - sp) * 0.6 * Math.sin(2 * TAU * phi) + sp * 1.5 * Math.sin(TAU * (phi - 0.03)));
+  const dys = gnd * g.bob * ((1 - sp) * 0.6 * Math.sin(2 * TAU * phi + 1.2) + sp * 1.5 * Math.sin(TAU * (phi - 0.5)));
+  const sway = -gnd * (1 - sp) * 1.0 * Math.cos(TAU * (phi - 0.33));      // 歩くときの腰の横ゆれ
+  const hipTilt = gnd * (1 - sp) * 0.8 * Math.cos(TAU * (phi - 0.33));    // 体重が乗った側の腰が上がる
+  const hipZ = 3.25 * flex + 1.75 * flex * flex;
+  const hipY = HIP_H + dyh - (flex + flex * flex) - crouch;
+  const shZ = BODY - flex * 5;
+  const shY = SH_H + dys - crouch * 0.8;
+  const lean = c.lean || 0;                       // 体の傾き(+で右へ)。高い所ほど横にずれる
+  const Xp = c.X + sway, Xs = c.X + c.lead - sway * 0.5;
+  const XpL = Xp + lean * hipY, XsL = Xs + lean * shY;
+
+  const legs = [];
+  for (let i = 0; i < 4; i++) {
+    const hind = HIND[i], side = SIDE[i];
+    const d = footDuty(i, g), s = hind ? g.s : g.s * 0.9;
+    const p = frac(phi + g.o[i]);
+    const az = hind ? 7 * sp : BODY + 0.5 + 4 * sp;
+    const fp = footPath(p, d, s, g.l * (hind ? 1.15 : 1.3));
+    let z = az + fp.z, y = fp.y, st = fp.st;
+    const u = fp.u, cs = Math.cos(fp.th), sn = st ? 0 : Math.sin(Math.PI * u), bump = sn * sn;
+    let ang = hind ? 21 + 15 * cs - 60 * bump : 2.5 - 12.5 * cs + 72 * bump;   // かかと・手首の角度
+    if (air > 0) {                                  // 空中の姿勢へ混ぜる
+      const zA = hind ? lerp(-24, 6, ph) - side * 1.5 : BODY + lerp(22, 9, ph) + side * 1.5;
+      const yA = hind ? lerp(10, 4, ph) : lerp(10, 1.5, ph);
+      z = lerp(z, zA, air); y = lerp(y, yA, air);
+      ang = lerp(ang, hind ? lerp(-50, 15, ph) : lerp(-25, 5, ph), air);
+      if (air > 0.5) st = false;
+    }
+    const x = c.fx ? c.fx[i] : c.X + (hind ? 0 : c.lead) + footWidth(i, g);
+    let foot = V3(x, y, z), root, mid, end;
+    const a = hind ? FEMUR : HUM, b = hind ? TIBIA : RAD;
+    if (hind) {
+      end = V3(x, y + META * Math.cos(ang * DEG), z - META * Math.sin(ang * DEG));   // かかと
+      root = V3(XpL + side * 3.4, hipY - side * (hipTilt + lean * 3), hipZ);                       // 股関節
+    } else {
+      end = V3(x, y + CARP * Math.cos(ang * DEG), z + CARP * Math.sin(ang * DEG));   // 手首
+      root = V3(XsL + side * 3.2, shY - side * lean * 2.5, shZ + 2 * cs * (0.5 + sp) * gnd);              // 肩関節
+    }
+    if (air > 0) {                                  // 空中では、足が届く範囲に収める
+      const dv = sub(end, root), L = len(dv), mx = a + b - 0.6;
+      if (L > mx) { const sh = mul(dv, (mx - L) / L); end = add(end, sh); foot = add(foot, sh); }
+    }
+    mid = hind ? ik(root, end, a, b, V3(side * 0.25, 0, 1))      // ひざ(前へ曲がる)
+               : ik(root, end, a, b, V3(side * 0.15, 0, -1));    // ひじ(後ろへ曲がる)
+    const cr = Math.max(0, Math.cos(TAU * (p - d / 2)));
+    const rise = hind ? 0 : 2.2 * cr * cr * (1 - 0.4 * sp) * gnd;   // 体重が乗った側の肩甲骨が盛り上がる
+    legs.push({ hind, side, st, p, foot, root, mid, end, rise });
+  }
+
+  // 背骨
+  const c0 = V3(XpL, hipY + 0.6, hipZ - 1), c4 = V3(XsL, shY + 2.2, shZ + 0.5);
+  const ctrl = add(mix(c0, c4, 0.5), V3(0, 2.0 + 5.5 * flex, 0));
+  const spine = [];
+  for (let k = 0; k <= 8; k++) {
+    const t = k / 8, a = mix(c0, ctrl, t), b = mix(ctrl, c4, t);
+    spine.push(mix(a, b, t));
+  }
+
+  // 首と頭(頭は体ほど上下しない)
+  const yawN = c.headYaw * 0.45;
+  const n0 = V3(XsL, shY + 4.2, shZ + 3.5);
+  const nUp = lerp(6.0, 3.5, sp);
+  const head = V3(XsL + lean * 8 + c.lead * 0.6 + 8.5 * Math.sin(yawN), SH_H + 4.2 + nUp + 0.35 * dys - crouch * 0.5,
+    BODY + (shZ - BODY) * 0.5 + 3.5 + 8.5 * Math.cos(yawN));
+  const hy = c.headYaw, ch = Math.cos(hy), sh = Math.sin(hy);
+  const hr = c.headRoll || 0, cr2 = Math.cos(hr), sr2 = Math.sin(hr);    // 頭をかしげる
+  const Hn = l => { const x = l.x * cr2 - l.y * sr2, y = l.x * sr2 + l.y * cr2; return V3(x * ch + l.z * sh, y, -x * sh + l.z * ch); };
+  const H = l => add(head, Hn(l));
+
+  // しっぽ
+  const UP = [30, 18, 8, 0, -8, -20, -38, -58], BACK = [66, 80, 92, 99, 101, 96, 86, 74];
+  const tail = [V3(XpL, hipY + 3.2, hipZ - 6)];
+  for (let i = 0; i < 8; i++) {
+    const th = (lerp(BACK[i], UP[i], g.tu) + sp * 10 * Math.sin(TAU * phi - i * 0.5)) * DEG;
+    const prev = tail[i];
+    const lazy = g.tu * Math.sin(c.t * 2.2 - i * 0.45) * (i + 1) * 0.3;
+    const tx = (c.tail ? c.tail[i] : Xp) + lean * hipY;
+    tail.push(V3(tx + lazy, prev.y + 3.6 * Math.cos(th), prev.z - 3.6 * Math.sin(th)));
+  }
+  return { legs, spine, n0, head, H, Hn, tail, flex, Xp, Xs, hipY, shY, shZ, hipZ };
+}
+
+// 自己チェック: 足が届かない姿勢がないか、足が地面にめり込まないか、接地中に滑らないか
+function selfCheck() {
+  const out = [];
+  for (let vi = 0; vi <= 20; vi++) {
+    const v = vi / 20, g = gaitAt(v), c = { X: 0, lead: 0, headYaw: 0, t: 0 };
+    let over = -1e9, minY = 1e9, slip = 0, boneErr = 0, prev = null;
+    const N = 400;
+    for (let k = 0; k <= N; k++) {
+      const P = pose(k / N, g, c);
+      P.legs.forEach((L, i) => {
+        const a = L.hind ? FEMUR : HUM, b = L.hind ? TIBIA : RAD;
+        over = Math.max(over, len(sub(L.end, L.root)) - (a + b));
+        minY = Math.min(minY, L.foot.y);
+        if (len(sub(L.end, L.root)) < a + b - 0.01) {
+          boneErr = Math.max(boneErr, Math.abs(len(sub(L.mid, L.root)) - a), Math.abs(len(sub(L.end, L.mid)) - b));
+        }
+        if (prev && L.st && prev.legs[i].st) {
+          const dz = L.foot.z - prev.legs[i].foot.z, expected = -g.V / g.f / N;
+          slip = Math.max(slip, Math.abs(dz - expected));
+        }
+      });
+      prev = P;
+    }
+    const r = x => Math.round(x * 1000) / 1000;
+    out.push({ v, name: gaitName(v), kmh: r(g.V * 0.036), legOverReach: r(over), minFootY: r(minY), stanceSlip: r(slip), boneLengthError: r(boneErr) });
+  }
+  return out;
+}
+
+// なめらかさのチェック: 1歩の間に、体の各点の動く速さが急に変わる所(カクつき)がないかを測る。
+// 値は「速さの急な変化 ÷ いちばん速いときの速さ」。0に近いほどなめらか
+function smoothCheck() {
+  const N = 2000, out = [], names = ['足先', 'かかと・手首', 'ひざ・ひじ', '腰・肩'], legN = ['左後', '左前', '右後', '右前'];
+  for (const v of [0, 0.22, 0.4, 0.6, 0.8, 1]) {
+    const g = gaitAt(v), c = { X: 0, lead: 0, headYaw: 0, t: 0 }, tr = [];
+    for (let k = 0; k <= N + 1; k++) {
+      const P = pose((k % N) / N, g, c), pts = [];
+      P.legs.forEach(L => pts.push(L.foot, L.end, L.mid, L.root));
+      pts.push(P.head, P.spine[P.spine.length >> 1], P.tail[8]);
+      tr.push(pts);
+    }
+    let worst = 0, where = '';
+    for (let j = 0; j < tr[0].length; j++) {
+      let vmax = 0, jmax = 0, pv = null;
+      for (let k = 0; k <= N; k++) {
+        const a = tr[k][j], b = tr[k + 1][j], vel = V3((b.x - a.x) * N, (b.y - a.y) * N, (b.z - a.z) * N);
+        vmax = Math.max(vmax, len(vel));
+        if (pv) jmax = Math.max(jmax, len(sub(vel, pv)));
+        pv = vel;
+      }
+      const ratio = vmax > 1 ? jmax / vmax : 0;
+      if (ratio > worst) { worst = ratio; where = j < 16 ? legN[j >> 2] + 'の' + names[j & 3] : ['頭', '背中', 'しっぽの先'][j - 16]; }
+    }
+    out.push({ v, name: gaitName(v), kink: Math.round(worst * 1000) / 1000, where });
+  }
+  return out;
+}
+
+// ---- 状態 ----
+const S = {
+  v: 0.3, vT: 0.3, phi: 0, X: 0, tx: 0, vx: 0, lead: 0, t: 0, scroll: 0,
+  st: [false, false, false, false], fx: [0, 0, 0, 0], fl: [0, 0, 0, 0],
+  tail: new Array(8).fill(0), look: 0, lookT: 0, lookSide: 1, headYaw: 0, earFlat: 0,
+  camA: 0, slow: false, drag: false, rush: 0, g: gaitAt(0.3),
+  camX: 0, wjB: 0, dtLast: 0, slowF: 0.016, headRoll: 0, eyeOpen: 1,
+  lean: 0, txRaw: 0, held: false, keyDir: 0, jp: null, sl: null, spin: 0, boost: 1, col: [24, 24, 30], herdB: 0, shx: 0, shy: 0, wjCool: false, twT: 2, twP: 1, twSide: 1,   // 体の傾き、指の位置(-0.5〜0.5)、耳がぴくっと動くまでの時間
+  wj: null, wk: null, kb: 0, touchSide: 0, wy: 0, rho: 0, air: 0, airPh: 0, crouch: 0     // wk: 壁の動きの状態、kb: 蹴る合図の受け付け残り時間、体の高さ、傾き、空中の度合い、しゃがみ
+};
+for (let i = 0; i < 4; i++) { S.fx[i] = footWidth(i, S.g); S.fl[i] = S.fx[i]; }
+
+// ---- 壁キック(タイミング式) ----
+// 自分でジャンプして、空中で壁へ寄る → 壁に触れた瞬間に合図(はじく、または、たたく)を出すと、蹴って反対の壁へ高く跳ぶ。
+// 合図が合わなければ、爪で壁を滑り降りて、そのまま走り続ける(損はしない)。ゲームが勝手に壁へ走らせることはしない。
+// XC: 壁に触れる横位置、VTO: 空中で壁へ寄る速さ、SLIDE: 滑り降りる速さ、COY: 触れた後に合図を受け付ける時間、
+// BUF: 触れる前に合図を受け付ける時間、JUST: 「ぴったり」と見なす時間、VX・VY: 蹴った後の横と上の速さ、TILT: 壁に足を向ける傾き
+const WK = { XC: 134, VTO: 430, SLIDE: 90, COY: 0.2, BUF: 0.14, JUST: 0.06, VX: 480, VY: 350, YMAX: 120, TILT: 0.9, G: 981 };
+const inAir = () => !!S.jp && S.jp.air && S.jp.land < 0;
+function wallward(side) {                  // 空中で、その側の壁へ寄り始める(地面にいるときは寄れない)
+  if (G.mode !== 'play' || S.sl || S.wk || !S.jp || S.jp.land >= 0) return false;
+  S.wk = { ph: 'to', side, t: 0, vx: 0, vy: 0, n: 0, spinT: -1, spun: false };
+  return true;
+}
+function kickInput() { S.kb = WK.BUF; }    // 蹴る合図。壁に触れる少し前に出しても、触れた瞬間に蹴る
+function wkEnd(g) {                        // 壁の動きを終えて、ふつうの走りに戻す(着地の沈み込みつき)
+  S.wk = null; S.wy = 0; S.rho = 0; S.air = 0; S.spin = 0; S.vx = 0;
+  S.jp = { t: 0, t0: 0, vy: 0, air: true, dj: true, spinT: -1, spun: true, land: 0, dir: 1 };
+  S.txRaw = ctrl === 'lane' ? (S.X > 30 ? 60 : S.X < -30 ? -60 : 0) : clamp(S.X, -70, 70); S.tx = S.txRaw;
+  for (let i = 0; i < 4; i++) { S.fx[i] = S.fl[i] = S.X + (HIND[i] ? 0 : S.lead) + footWidth(i, g); S.st[i] = frac(S.phi + g.o[i]) < footDuty(i, g); }
+  sfx('land');
+}
+function wkTouch(w, side, early) {         // 壁に触れた
+  w.side = side; w.ph = 'cling'; w.t = 0; S.X = side * WK.XC; S.spin = 0; S.touchSide = side; G.clings++;
+  if (S.kb > 0) wkKick(w, early <= WK.JUST); else sfx('cling');
+}
+function wkKick(w, just) {                 // 壁を蹴った: 反対の壁へ向かって、高く速く跳ぶ
+  const sd = w.side;
+  w.n++; w.ph = 'fly'; w.t = 0; w.vx = -sd * WK.VX; w.vy = S.wy > WK.YMAX ? 210 : WK.VY; w.spinT = -1; w.spun = false; S.kb = 0;
+  wallKick(w.n, sd, just);
+}
+function updateWk(dt, g) {
+  const w = S.wk; w.t += dt;
+  const sd = w.side;
+  if (w.ph === 'to') {                               // 空中で壁へ寄っている(上下の動きはジャンプのまま)
+    if (!S.jp || S.jp.land >= 0) { S.wk = null; S.rho = 0; S.txRaw = clamp(S.txRaw, -70, 70); return; }   // 壁に着く前に着地した
+    if (S.jp.air) {
+      S.X += sd * WK.VTO * dt; S.vx = sd * WK.VTO;
+      const dist = WK.XC - sd * S.X;
+      S.rho = sd * WK.TILT * ease(clamp(1 - dist / 70, 0, 1));                  // 壁に近づくと、足を壁へ向ける
+      if (dist <= 0) { w.vy = clamp(S.jp.vy, -WK.SLIDE, 130); S.jp = null; wkTouch(w, sd, WK.BUF - S.kb); }
+    }
+    return;
+  }
+  if (w.ph === 'cling') {                            // 壁に足をついている(ここで合図を出すと蹴る)
+    if (S.kb > 0) { wkKick(w, w.t <= WK.JUST); return; }
+    w.vy += (-WK.SLIDE - w.vy) * Math.min(1, dt * 10); S.wy = Math.max(0, S.wy + w.vy * dt);
+    S.X = sd * WK.XC; S.vx = 0; S.rho = sd * WK.TILT; S.air = 1; S.airPh = 0.9; S.crouch = 5;
+    if (w.t > WK.COY || S.wy <= 2) { w.ph = 'drop'; w.t = 0; }                 // 合図が合わなかった: 滑り降りる
+    return;
+  }
+  if (w.ph === 'fly') {                              // 蹴った後: 重力どおりに、反対の壁へ向かって跳ぶ
+    S.X += w.vx * dt; S.vx = w.vx; S.wy += w.vy * dt; w.vy -= WK.G * dt;
+    const dist = WK.XC + sd * S.X;                   // 反対の壁までの距離
+    S.rho = sd * WK.TILT * (1 - ease(Math.min(1, w.t / 0.13))) - sd * WK.TILT * ease(clamp(1 - dist / 70, 0, 1));
+    S.air = 1; S.airPh = clamp(0.5 - w.vy / (2 * WK.VY), 0.1, 0.9); S.crouch = 3 * (1 - Math.min(1, w.t / 0.1));
+    if (w.spinT >= 0 && !w.spun) { w.spinT += dt; const r = Math.min(1, w.spinT / 0.32); S.spin = -sd * TAU * ease(r); if (r >= 1) { w.spun = true; S.spin = 0; trick(); } }
+    if (dist <= 0 && S.wy > 4) { w.vy = clamp(w.vy, -WK.SLIDE, 130); wkTouch(w, -sd, WK.BUF - S.kb); return; }
+    if (S.wy <= 0 && w.vy < 0) wkEnd(g);
+    return;
+  }
+  // 滑り降りた後: 壁から離れて、近くの列へ降りる
+  w.vy -= WK.G * dt; S.wy += w.vy * dt;
+  S.X -= sd * Math.min(220 * dt, Math.max(0, sd * S.X - 70)); S.vx = -sd * 120;
+  S.rho = sd * WK.TILT * Math.max(0, 1 - w.t / 0.15); S.air = clamp(S.wy / 12, 0, 1); S.airPh = 0.9; S.crouch = 0;
+  if (S.wy <= 0) wkEnd(g);
+}
+
+// ---- ジャンプ(重力どおりに落ちる)。空中でもう一度跳ぶと、回転しながらさらに高く跳ぶ ----
+const JP = { PRE: 0.05, V0: 335, V1: 300, LAND: 0.16, G: 981, SPIN: 0.46 };     // V0: 踏み切りの速さ(高さ約57cm)、V1: 2段目の速さ
+function jump() {
+  if (G.mode !== 'play' || S.sl) return false;
+  const w = S.wk;
+  if (w) {
+    if (w.ph === 'cling') { kickInput(); return true; }
+    if (w.ph === 'to' && WK.XC - w.side * S.X < WK.VTO * WK.BUF) { kickInput(); return true; }      // 壁のすぐ手前: 蹴る合図
+    if (w.ph === 'fly') {
+      if (WK.XC + w.side * S.X < WK.VX * WK.BUF) { kickInput(); return true; }                        // 反対の壁のすぐ手前: 蹴る合図
+      if (!w.spun && w.spinT < 0) { w.spinT = 0; G.jumps++; sfx('spin'); return true; }               // 壁から遠い: 回転する
+      return false;
+    }
+    if (w.ph === 'drop') return false;
+  }
+  if (!S.jp) { S.jp = { t: 0, t0: 0, vy: 0, air: false, dj: false, spinT: -1, spun: false, land: -1, dir: 1 }; G.jumps++; sfx('jump'); return true; }
+  if (S.jp.air && !S.jp.dj && S.jp.land < 0) {     // 空中でもう一度: 回転ジャンプ
+    S.jp.dj = true; S.jp.vy = JP.V1; S.jp.spinT = 0; S.jp.dir = S.vx >= 0 ? 1 : -1; G.jumps++; sfx('spin'); return true;
+  }
+  return false;
+}
+function updateJump(dt) {
+  const j = S.jp; j.t += dt;
+  if (j.land >= 0) {                                 // 着地(沈んで衝撃を吸収する)
+    j.land += dt; const q = j.land / JP.LAND;
+    if (q >= 1) { S.jp = null; S.crouch = 0; return; }
+    const sn = Math.sin(Math.PI * Math.pow(q, 0.6)); S.crouch = 5 * sn * sn; return;
+  }
+  if (!j.air) {                                      // 踏み切りの前に沈む
+    if (j.t < JP.PRE) { S.crouch = 4 * (j.t / JP.PRE); return; }
+    j.air = true; j.vy = JP.V0; j.t0 = j.t;
+  }
+  S.wy += j.vy * dt; j.vy -= JP.G * dt;
+  const at = j.t - j.t0;
+  S.air = ease(clamp(at / 0.09, 0, 1)); S.airPh = clamp(0.5 - j.vy / (2 * JP.V0), 0, 1); S.crouch = 4 * (1 - Math.min(1, at / 0.06));
+  if (j.vy < 0) S.air = Math.min(S.air, clamp(S.wy / 12, 0, 1));
+  if (j.spinT >= 0 && !j.spun) {                     // 体の中心を軸に1回転
+    j.spinT += dt; const q = Math.min(1, j.spinT / JP.SPIN);
+    S.spin = j.dir * TAU * ease(q);
+    if (q >= 1) { j.spun = true; S.spin = 0; trick(); }
+  }
+  if (S.wy <= 0 && j.vy < 0) { S.wy = 0; S.air = 0; S.spin = 0; j.land = 0; sfx('land'); }
+}
+// ---- すべり込み(体を低くして、物の下をくぐる)。空中で使うと急降下する ----
+function slide() {
+  if (G.mode !== 'play' || S.wk || S.sl) return false;
+  if (S.jp) { if (S.jp.air && S.jp.land < 0) { S.jp.vy = Math.min(S.jp.vy, -560); return true; } return false; }
+  S.sl = { t: 0 }; sfx('slide'); return true;
+}
+function updateSlide(dt) {
+  const s = S.sl; s.t += dt;
+  const q = s.t / 0.62;
+  if (q >= 1) { S.sl = null; S.crouch = 0; S.air = 0; return; }
+  const k = ease(clamp(Math.min(q / 0.14, (1 - q) / 0.2), 0, 1));
+  S.crouch = 10 * k; S.air = 0.8 * k; S.airPh = 0.12;
+}
+
+function update(dtReal) {
+  const dt = dtReal * (S.slow ? 0.25 : 1);
+  S.t += dt; S.dtLast = dt;
+  S.v += (S.vT - S.v) * Math.min(1, dt * 2.5);
+  const g = S.g = gaitAt(S.v);
+  const jit = (1 + 0.035 * Math.sin(S.t * 1.3) + 0.02 * Math.sin(S.t * 3.1 + 1)) * S.boost;   // 歩調のわずかなゆらぎ × まっしぐら中の加速
+  S.phi += g.f * jit * dt;
+  S.tx = clamp(S.txRaw, -70, 70);                    // 地面では、道の中(中央から左右70cmまで)しか動けない
+  S.kb = Math.max(0, S.kb - dt); S.touchSide = 0;
+  if (ctrl === 'drag') {                             // なぞって動くとき: 空中で道の端より外へなぞると、壁へ寄る。戻すとやめる
+    if (!S.wk && Math.abs(S.txRaw) > 88) wallward(S.txRaw > 0 ? 1 : -1);
+    else if (S.wk && S.wk.ph === 'to' && S.txRaw * S.wk.side < 70) { S.wk = null; S.rho = 0; }
+  }
+  if (S.jp) updateJump(dt);
+  if (S.sl) updateSlide(dt);
+  let axLat = 0;
+  if (S.wk) updateWk(dt, g);
+  else {
+    // 横移動(ばねで追いかける)
+    const ax = (S.tx - S.X) * 60 - S.vx * 14;
+    S.vx += ax * dt; S.X += S.vx * dt; axLat = ax;
+  }
+  S.lead += (clamp(S.vx * 0.09, -7, 7) - S.lead) * Math.min(1, dt * 10);
+  // 曲がるときは内側へ体を傾ける(速いほど大きく)
+  S.lean += (clamp(axLat / 981 * 0.5, -0.15, 0.15) * clamp(S.v * 1.5, 0.3, 1) - S.lean) * Math.min(1, dt * 8);
+  // ときどき片耳がぴくっと動く
+  S.twT -= dtReal; if (S.twP < 1) S.twP += dtReal / 0.22;
+  if (S.twT <= 0) { S.twT = 2.5 + Math.random() * 4; S.twP = 0; S.twSide = Math.random() < 0.5 ? -1 : 1; }
+  // 足は地面についた位置で横にも固定する
+  if (!S.wk) for (let i = 0; i < 4; i++) {
+    const d = footDuty(i, g), p = frac(S.phi + g.o[i]);
+    const want = S.X + (HIND[i] ? 0 : S.lead) + footWidth(i, g);
+    if (p < d) { if (!S.st[i]) { S.st[i] = true; S.fx[i] = want; } }
+    else { if (S.st[i]) { S.st[i] = false; S.fl[i] = S.fx[i]; } S.fx[i] = lerp(S.fl[i], want, ease((p - d) / (1 - d))); }
+  }
+  // しっぽは体に遅れてついてくる
+  S.tail[0] += (S.X - S.tail[0]) * Math.min(1, dt * 30);
+  S.tail[0] = clamp(S.tail[0], S.X - 1, S.X + 1);
+  for (let i = 1; i < 8; i++) {
+    S.tail[i] += (S.tail[i - 1] - S.tail[i]) * Math.min(1, dt * (26 - i * 1.5));
+    S.tail[i] = clamp(S.tail[i], S.tail[i - 1] - 2.2, S.tail[i - 1] + 2.2);     // 伸びすぎないようにする
+  }
+  // 振り向き(途中で1回まばたきする)
+  if (S.lookT > 0) S.lookT -= dtReal;
+  S.look += ((S.lookT > 0.25 ? 1 : 0) - S.look) * Math.min(1, dtReal * 9);
+  S.headYaw = S.look * 2.65 * S.lookSide + clamp(S.vx * 0.012, -0.5, 0.5) * (1 - S.look);
+  S.headRoll = S.look * 0.2 * S.lookSide - S.rho * 0.6;       // 振り向くとき少し首をかしげる。壁では頭を水平に近づける
+  S.eyeOpen = S.lookT > 0 ? 1 - 0.92 * Math.exp(-Math.pow((S.lookT - 0.7) / 0.07, 2)) : 1;
+  S.earFlat += (g.sp * 0.7 * (1 - S.look) - S.earFlat) * Math.min(1, dt * 6);
+  // カメラの横位置。壁ジャンプ中は猫が画面から出ないように、強めに追いかけて少し引く
+  S.wjB += ((S.wk ? 1 : 0) - S.wjB) * Math.min(1, dtReal * (S.wk ? 12 : 4));      // 壁の動きの間は、カメラを少し引いて、左右に振りすぎないようにする
+  const camT = lerp(clamp(S.X * 0.6, -75, 75), clamp(S.X * 0.72, -98, 98), S.wjB);
+  S.camX += (camT - S.camX) * Math.min(1, dtReal * lerp(5, 11, S.wjB));      // 壁の動きの間は、猫が画面から出ないように、すばやく追う
+  S.scroll += g.V * jit * dt;
+  // スピード感の演出の強さ(0〜1)。走り始めてから少し遅れて強まる
+  const rushT = Math.pow(clamp((g.V - 250) / (V_TOP - 250), 0, 1), 1.3);
+  S.rush += (rushT - S.rush) * Math.min(1, dt * 3);
+}
+
+// ---- 描画 ----
+const cv = document.getElementById('cv'), mainCtx = cv.getContext('2d');
+let ctx = mainCtx;                    // いま描いている先(ぶれの表現のとき、一時的に別の紙に切り替える)
+const lc = document.createElement('canvas'), lctx = lc.getContext('2d');   // 1コマ分の猫を描く紙
+const ac = document.createElement('canvas'), actx = ac.getContext('2d');   // 重ね合わせる紙
+let W = 360, Hh = 560;
+function resize() {
+  const r = cv.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2);
+  W = Math.max(200, r.width); Hh = Math.max(200, r.height);
+  cv.width = Math.round(W * dpr); cv.height = Math.round(Hh * dpr);
+  mainCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  for (const c2 of [lc, ac]) { c2.width = cv.width; c2.height = cv.height; }
+  lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  actx.globalCompositeOperation = 'lighter';
+}
+const cam = { p: V3(0, 46, -76), r: V3(1, 0, 0), u: V3(0, 1, 0), f: V3(0, 0, 1), F: 400, cx: 180, cy: 340 };
+function setCam() {
+  const a = S.camA * DEG, k = S.camA / 80;
+  const q = S.rush * (1 - k), lk = S.look * (1 - k) * 0.5;    // lk: 振り向いたとき、少しだけ顔に寄る(遊びのじゃまにならない程度)
+  const T = V3(S.camX, 13 + 7 * lk + S.wy * 0.5, 22 + 12 * q), R = (lerp(135, 110, k) - 30 * q) * (1 - 0.36 * lk) + 80 * S.wjB * (1 - k) + S.herdB * 1.25;      // 仲間が増えると、群れが入るようにカメラが引く
+  const h = lerp(lerp(64, 22, k) - 22 * q + 0.7 * q * Math.sin(TAU * S.phi), 36, 0.75 * lk) + S.wy * 0.45 + S.herdB * 0.8;      // 群れの頭ごしに先頭の猫が見えるように、上からのぞく
+  cam.p = V3(T.x + Math.sin(a) * R + S.lookSide * 24 * lk, h, T.z - Math.cos(a) * R);
+  cam.f = norm(sub(T, cam.p));
+  cam.r = norm(cross(V3(0, 1, 0), cam.f));
+  cam.u = cross(cam.f, cam.r);
+  const base = Math.min(W, Hh * 0.72);
+  cam.F = base * lerp(1.3, 1.0, k) * (1 - 0.26 * q); cam.cx = W / 2 + S.shx; cam.cy = Hh * lerp(0.66, 0.6, k) + S.shy;
+}
+function toCam(p) { const d = sub(p, cam.p); return V3(dot(d, cam.r), dot(d, cam.u), dot(d, cam.f)); }
+function proj(p) { const c = toCam(p), s = cam.F / Math.max(c.z, 1); return { x: cam.cx + c.x * s, y: cam.cy - c.y * s, s, z: c.z }; }
+function clipNear(cs, n) {
+  const out = [];
+  for (let i = 0; i < cs.length; i++) {
+    const a = cs[i], b = cs[(i + 1) % cs.length], ia = a.z >= n, ib = b.z >= n;
+    if (ia) out.push(a);
+    if (ia !== ib) { const t = (n - a.z) / (b.z - a.z); out.push(V3(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, n)); }
+  }
+  return out;
+}
+function poly(pts, col) {
+  const cs = clipNear(pts.map(toCam), 4);
+  if (cs.length < 3) return;
+  ctx.fillStyle = col; ctx.beginPath();
+  cs.forEach((c, i) => { const s = cam.F / c.z, x = cam.cx + c.x * s, y = cam.cy - c.y * s; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+  ctx.closePath(); ctx.fill();
+}
+const hash = n => frac(Math.sin(n * 127.1 + 311.7) * 43758.5453);
+
+// ============ 街並み: 夕暮れの路地裏(猫の目線なので、建物は本物の大きさ=とても高い) ============
+// 道幅は3m(x=-150〜150)。両側は建物の壁や塀がすき間なく続く(壁を走れるようにするため)。
+// 600cmごとの区画に、建物・店・塀と家・シャッター・フェンスのどれかが建つ。見た目は仮。
+const LOT = 600, FOG = [214, 138, 124], AMB = [0.66, 0.64, 0.8];
+const fogT = z => clamp(1 - Math.exp(-Math.max(0, z) / 3300), 0, 0.9);
+// 遠くの物ほど、夕焼けのかすみの色に近づける
+function fe(c, z, a) {                    // 自分で光っている物(窓の明かりなど)の色
+  const t = fogT(z), r = Math.round(c[0] + (FOG[0] - c[0]) * t), g = Math.round(c[1] + (FOG[1] - c[1]) * t), b = Math.round(c[2] + (FOG[2] - c[2]) * t);
+  return a === undefined ? 'rgb(' + r + ',' + g + ',' + b + ')' : 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')';
+}
+const fc = (c, z, a) => fe([c[0] * AMB[0], c[1] * AMB[1], c[2] * AMB[2]], z, a);   // 光っていない物は、夕暮れの暗さをかける
+const shade = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
+const wallQ = (x, zA, zB, yA, yB, col) => poly([V3(x, yA, zA), V3(x, yA, zB), V3(x, yB, zB), V3(x, yB, zA)], col);      // 道に沿った面
+const faceQ = (xA, xB, yA, yB, z, col) => poly([V3(xA, yA, z), V3(xB, yA, z), V3(xB, yB, z), V3(xA, yB, z)], col);      // こちらを向いた面
+const floorQ = (xA, xB, zA, zB, col, y) => poly([V3(xA, y || 0.05, zA), V3(xB, y || 0.05, zA), V3(xB, y || 0.05, zB), V3(xA, y || 0.05, zB)], col);   // 地面
+function line3(a, b, col, wcm) {          // 3Dの線(電線など)
+  let A = toCam(a), B = toCam(b);
+  if (A.z < 4 && B.z < 4) return;
+  if (A.z < 4) { const t = (4 - A.z) / (B.z - A.z); A = V3(A.x + (B.x - A.x) * t, A.y + (B.y - A.y) * t, 4); }
+  if (B.z < 4) { const t = (4 - B.z) / (A.z - B.z); B = V3(B.x + (A.x - B.x) * t, B.y + (A.y - B.y) * t, 4); }
+  const sa = cam.F / A.z, sb = cam.F / B.z;
+  ctx.strokeStyle = col; ctx.lineWidth = Math.max(0.5, wcm * (sa + sb) / 2); ctx.lineCap = 'butt';
+  ctx.beginPath(); ctx.moveTo(cam.cx + A.x * sa, cam.cy - A.y * sa); ctx.lineTo(cam.cx + B.x * sb, cam.cy - B.y * sb); ctx.stroke();
+}
+function glow(p, rcm, rgb, a) {           // 明かりのにじみ
+  const c = toCam(p); if (c.z < 8) return;
+  const q = proj(p), r = Math.min(rcm * q.s, W * 0.6), t = fogT(p.z);
+  const gr = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, r);
+  gr.addColorStop(0, 'rgba(' + rgb + ',' + (a * (1 - t) * (1 - t)).toFixed(3) + ')'); gr.addColorStop(1, 'rgba(' + rgb + ',0)');
+  ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = gr; ctx.fillRect(q.x - r, q.y - r, r * 2, r * 2); ctx.globalCompositeOperation = 'source-over';
+}
+function blob(x, yc, zc, ry, rz, col) {   // 木の葉のかたまり(道に沿った面に描く)
+  const pts = []; for (let k = 0; k < 10; k++) { const a = k / 10 * TAU, w = 1 + 0.16 * Math.sin(k * 2.4 + zc); pts.push(V3(x, yc + Math.sin(a) * ry * w, zc + Math.cos(a) * rz * w)); }
+  poly(pts, col);
+}
+const PAL = [[170, 154, 142], [134, 136, 148], [96, 76, 68], [130, 96, 82], [106, 118, 142], [186, 184, 188], [76, 80, 110]];
+const WARM = [252, 204, 118], DIMW = [210, 156, 100], COOL = [64, 72, 104];
+const SIGNC = [[204, 66, 62], [238, 200, 96], [72, 132, 172], [228, 228, 234], [86, 150, 110]];
+let inner = [];                           // 道の中にある物(電柱、小物など)。奥から順に描くために、いったん集める
+const put = (z, fn) => inner.push({ z, fn });
+
+// 区画1つ分を描く。sx: 1=右側、-1=左側。n: 区画の通し番号。z0: 手前の端の位置
+function drawLot(sx, n, z0) {
+  const id = n * 2 + (sx > 0 ? 1 : 0);
+  const h1 = hash(id * 1.31 + 0.7), h2 = hash(id * 2.17 + 3.1), h3 = hash(id * 0.73 + 9.4), h4 = hash(id * 3.3 + 1.9);
+  const type = Math.floor(h1 * 5), far = z0 > 3200, xw = sx * 150, z1 = z0 + LOT;
+  const wc = PAL[Math.floor(h2 * PAL.length)];
+  const W_ = (zA, zB, yA, yB, c, inset) => wallQ(sx * (150 - (inset || 0)), zA, zB, yA, yB, fc(c, zA));
+  const E_ = (zA, zB, yA, yB, c, inset) => wallQ(sx * (150 - (inset || 0)), zA, zB, yA, yB, fe(c, zA));   // 光っている面
+  const win = (zA, yA, w, h, k) => {      // 窓(明かりがついている、うす暗い、消えている)
+    const r = hash(id * 5.1 + k * 1.93), c = r > 0.55 ? WARM : r > 0.4 ? DIMW : COOL;
+    W_(zA - 5, zA + w + 5, yA - 5, yA + h + 5, shade(wc, 0.72), 0.5);
+    (c === COOL ? W_ : E_)(zA, zA + w, yA, yA + h, c, 1);
+    if (!far) { W_(zA + w / 2 - 2, zA + w / 2 + 2, yA, yA + h, shade(wc, 0.6), 1.5); if (c === WARM && r > 0.8) E_(zA, zA + w * 0.45, yA, yA + h, shade(WARM, 0.82), 1.6); }
+  };
+  const box = (zA, zB, yA, yB, dep, cF, cS, em) => put(zA, () => {  // 壁から道へ出っ張った箱(em: 光っている)
+    const f = em ? fe : fc;
+    faceQ(xw, sx * (150 - dep), yA, yB, zA, f(cS, zA)); wallQ(sx * (150 - dep), zA, zB, yA, yB, f(cF, zA));
+    if (yB < cam.p.y) poly([V3(xw, yB, zA), V3(sx * (150 - dep), yB, zA), V3(sx * (150 - dep), yB, zB), V3(xw, yB, zB)], fc(shade(cF, 1.12), zA));
+  });
+  const sign = (z, yA, yB, wd, k) => put(z, () => {                  // 壁から突き出た看板(文字は入れない)
+    const c = SIGNC[Math.floor(hash(id * 7.7 + k) * SIGNC.length)], xa = sx * 148, xb = sx * (148 - wd);
+    faceQ(xa, xb, yA, yB, z, fc(shade(c, 0.9), z));
+    faceQ(sx * (148 - wd * 0.2), sx * (148 - wd * 0.8), yA + (yB - yA) * 0.12, yA + (yB - yA) * 0.5, z - 0.5, fc(shade(c, 1.25), z));
+    faceQ(sx * (148 - wd * 0.2), sx * (148 - wd * 0.8), yA + (yB - yA) * 0.58, yA + (yB - yA) * 0.88, z - 0.5, fc(shade(c, 0.62), z));
+  });
+  const side = (H, c) => faceQ(xw, sx * 700, 0, H, z0, fc(shade(c, 0.62), z0));     // となりが低いときに見える、建物の横の面
+
+  if (type === 0 || type === 3) {         // ---- 建物(3〜5階) / 1階がシャッターの建物 ----
+    const H = type === 0 ? 900 + Math.floor(h3 * 3) * 300 : 600 + Math.floor(h3 * 2) * 300;
+    side(H, wc);
+    W_(z0, z1, 0, H, wc); W_(z0, z1, 0, 46, shade(wc, 0.8), 0.3); W_(z0, z1, H - 26, H, shade(wc, 1.12), 0.3);
+    if (!far) W_(z0, z0 + 5, 0, H, shade(wc, 0.7), 0.4);
+    const floors = Math.round(H / 300);
+    for (let f = 1; f < floors; f++) {
+      if (far && f > 2) break;
+      if (h4 > 0.5) W_(z0 + 40, z1 - 40, f * 300 + 28, f * 300 + 74, shade(wc, 0.66), 2);     // ベランダの手すり
+      for (let c = 0; c < 3; c++) win(z0 + 70 + c * 180, f * 300 + 96, 118, 126, f * 3 + c);
+    }
+    if (type === 0) {
+      W_(z0 + 90, z0 + 178, 0, 204, shade(wc, 0.5), 0.6); W_(z0 + 98, z0 + 170, 0, 196, [70, 80, 96], 1);       // 裏口の戸
+      if (!far) {
+        W_(z0 + 150, z0 + 158, 96, 104, [200, 196, 180], 1.4);
+        box(z0 + 270, z0 + 348, 8, 72, 30, [196, 198, 204], [150, 152, 160]);                                     // 室外機
+        put(z0 + 290, () => wallQ(sx * 119.5, z0 + 290, z0 + 328, 22, 58, fc([96, 100, 110], z0 + 290)));
+        W_(z0 + 372, z0 + 380, 0, H - 40, shade(wc, 0.58), 3);                                                     // 雨どい
+        if (h3 > 0.4) sign(z0 + 470, 310, 520, 66, 1);
+      }
+    } else {
+      W_(z0 + 70, z0 + 420, 0, 266, [128, 132, 142], 0.8); W_(z0 + 62, z0 + 428, 266, 292, shade(wc, 0.6), 2);   // シャッター
+      if (!far) for (let k = 1; k < 8; k++) W_(z0 + 70, z0 + 420, k * 33 - 2, k * 33 + 1, [100, 104, 114], 1.2);
+      // 飲み物の自動販売機(特定の会社の物ではない)
+      const vz = z0 + 458;
+      box(vz, vz + 84, 0, 184, 42, [206, 212, 224], [160, 166, 180]);
+      put(vz - 1, () => {
+        const xf = sx * 107.5, cs = [[212, 70, 64], [70, 120, 190], [240, 196, 80], [90, 160, 110]];
+        wallQ(xf, vz + 8, vz + 76, 86, 172, fe([250, 252, 255], vz));
+        for (let r = 0; r < 2; r++) for (let c = 0; c < 4; c++) wallQ(xf - sx * 0.4, vz + 12 + c * 16, vz + 22 + c * 16, 96 + r * 38, 124 + r * 38, fe(cs[(c + r) % 4], vz));
+        wallQ(xf, vz + 8, vz + 76, 30, 62, fc([60, 70, 90], vz));
+        glow(V3(xf - sx * 6, 128, vz + 42), 150, '190,220,255', 0.26);
+      });
+      poly([V3(sx * 108, 0.06, vz - 30), V3(sx * 108, 0.06, vz + 114), V3(sx * 10, 0.06, vz + 190), V3(sx * 10, 0.06, vz - 106)], fe([190, 214, 255], vz, 0.05));
+    }
+  } else if (type === 1) {                // ---- 小さな飲み屋ふうの店(2階建て) ----
+    const H = 690, c = PAL[2];
+    side(H, c);
+    W_(z0, z1, 0, H, c); W_(z0, z1, 0, 30, shade(c, 0.72), 0.3); W_(z0, z1, 340, 372, shade(c, 0.7), 4);           // ひさし
+    E_(z0 + 60, z0 + 540, 30, 240, WARM, 1);                                                                       // 明るい入口
+    for (const zz of [60, 200, 400, 540]) W_(z0 + zz - 5, z0 + zz + 5, 30, 240, shade(c, 0.6), 1.6);
+    W_(z0 + 60, z0 + 540, 132, 140, shade(c, 0.6), 1.6);
+    for (let k = 0; k < 4; k++) W_(z0 + 206 + k * 48, z0 + 250 + k * 48, 168, 240, [44, 58, 104], 3);              // のれん
+    W_(z0 + 110, z0 + 490, 258, 330, [224, 206, 168], 5); W_(z0 + 150, z0 + 250, 274, 314, shade(c, 0.9), 5.6);   // 看板(文字は入れない)
+    W_(z0 + 276, z0 + 316, 274, 314, [190, 60, 54], 5.6); W_(z0 + 342, z0 + 450, 274, 314, shade(c, 0.9), 5.6);
+    win(z0 + 110, 440, 130, 130, 1); win(z0 + 360, 440, 130, 130, 2);
+    box(z0 + 76, z0 + 104, 138, 196, 26, [232, 74, 56], [186, 54, 46], true);                                            // 赤ちょうちん
+    put(z0 + 75, () => glow(V3(sx * 126, 166, z0 + 90), 120, '255,120,80', 0.36));
+    put(z0 + 300, () => glow(V3(sx * 140, 140, z0 + 300), 330, '255,196,120', 0.2));
+    poly([V3(xw, 0.06, z0 + 50), V3(xw, 0.06, z0 + 550), V3(sx * -10, 0.06, z0 + 640), V3(sx * -10, 0.06, z0 - 40)], fe([255, 200, 130], z0 + 300, 0.08));   // 道にもれる明かり
+    if (!far && h3 > 0.5) sign(z0 + 570, 300, 470, 60, 2);
+  } else if (type === 2) {                // ---- ブロック塀と、その奥の家と庭木 ----
+    const hc = PAL[Math.floor(h3 * PAL.length)], xh = sx * 290;
+    faceQ(xh, sx * 760, 0, 540, z0 + 70, fc(shade(hc, 0.62), z0 + 300));
+    wallQ(xh, z0 + 70, z0 + 530, 0, 540, fc(hc, z0 + 300));
+    poly([V3(xh - sx * 26, 520, z0 + 30), V3(xh - sx * 26, 520, z0 + 570), V3(sx * 420, 690, z0 + 570), V3(sx * 420, 690, z0 + 30)], fc([58, 54, 70], z0 + 300));   // 屋根
+    wallQ(xh - sx, z0 + 150, z0 + 270, 300, 420, fe(hash(id * 4.4) > 0.4 ? WARM : COOL, z0 + 300));
+    wallQ(xh - sx, z0 + 350, z0 + 450, 300, 420, fe(hash(id * 6.1) > 0.6 ? DIMW : COOL, z0 + 300));
+    blob(sx * 212, 262 + h4 * 60, z0 + 150 + h4 * 300, 128, 118, fc([40, 66, 58], z0 + 300));                       // 庭木
+    blob(sx * 200, 226, z0 + 110 + h3 * 380, 92, 84, fc([50, 80, 64], z0 + 300));
+    W_(z0, z1, 0, 160, [154, 150, 146]); W_(z0, z1, 0, 34, [126, 122, 120], 0.3); W_(z0, z1, 160, 170, [176, 172, 168], 3);
+    if (!far) { W_(z0, z1, 78, 81, [124, 120, 118], 0.4); W_(z0, z1, 119, 122, [124, 120, 118], 0.4); for (let k = 0; k < 6; k++) W_(z0 + k * 100 + (k % 2) * 50, z0 + k * 100 + 3 + (k % 2) * 50, 34, 160, [130, 126, 124], 0.4); }
+  } else {                                // ---- 金あみのフェンスと、その奥の駐車場(空が広く見える) ----
+    floorQ(xw, sx * 720, z0, z1, fc([86, 88, 100], z0 + 300));
+    for (let k = 0; k < 2; k++) floorQ(sx * 190, sx * 430, z0 + 150 + k * 280, z0 + 158 + k * 280, fc([190, 188, 182], z0 + 300));
+    const bc = PAL[Math.floor(h3 * PAL.length)], bh = 760 + h4 * 520;
+    wallQ(sx * 720, z0 - 40, z1 + 40, 0, bh, fc(shade(bc, 0.85), z0 + 1500));
+    for (let k = 0; k < 4; k++) if (hash(id * 3.9 + k) > 0.45) wallQ(sx * 719, z0 + 60 + k * 140, z0 + 150 + k * 140, 380 + (k % 2) * 220, 480 + (k % 2) * 220, fe(WARM, z0 + 1500));
+    if (h3 > 0.35) {                      // 止めてある車(形だけ)
+      const cz = z0 + 190, cc = [[150, 60, 60], [70, 90, 130], [200, 200, 206]][Math.floor(h4 * 3)];
+      faceQ(sx * 220, sx * 400, 30, 110, cz, fc(shade(cc, 0.7), cz)); faceQ(sx * 244, sx * 376, 110, 168, cz, fc([56, 62, 84], cz));
+      faceQ(sx * 226, sx * 252, 70, 92, cz - 0.5, fe([255, 220, 170], cz)); faceQ(sx * 368, sx * 394, 70, 92, cz - 0.5, fe([255, 220, 170], cz));
+    }
+    W_(z0, z1, 0, 128, [150, 156, 166], 0); ctx.globalAlpha = 1;
+    wallQ(xw, z0, z1, 0, 128, fc([150, 156, 168], z0, 0.22));
+    W_(z0, z1, 124, 130, [168, 172, 180], 0.5); W_(z0, z1, 0, 16, [130, 130, 134], 0.5);
+    if (!far) for (let k = 0; k <= 4; k++) W_(z0 + k * 148, z0 + k * 148 + 6, 0, 130, [140, 144, 152], 0.8);
+  }
+
+  if (far) return;
+  // ---- 道ばたの小物(植木鉢、ビールケース、ごみ箱、カラーコーン) ----
+  const np = Math.floor(hash(id * 9.3) * 3);
+  for (let k = 0; k < np; k++) {
+    const kind = Math.floor(hash(id * 11.1 + k * 3.7) * 4), z = z0 + 130 + k * 210 + hash(id + k) * 60, x = sx * 126;
+    if (type === 1 && z > z0 + 180 && z < z0 + 420) continue;       // 店の入口の前には置かない
+    put(z, () => {
+      if (kind === 0) { faceQ(x - 13, x + 13, 0, 24, z, fc([156, 88, 64], z)); const pts = []; for (let a = 0; a < 9; a++) { const t = a / 9 * TAU, w = 1 + 0.2 * Math.sin(a * 2.1 + id); pts.push(V3(x + Math.cos(t) * 25 * w, 50 + Math.sin(t) * 29 * w, z)); } poly(pts, fc([56, 92, 68], z)); }
+      else if (kind === 1) { faceQ(x - 21, x + 21, 0, 31, z, fc([206, 170, 74], z)); faceQ(x - 19, x + 19, 31, 60, z, fc([190, 72, 60], z)); faceQ(x - 21, x + 21, 14, 17, z - 0.3, fc([150, 122, 54], z)); }
+      else if (kind === 2) { faceQ(x - 17, x + 17, 0, 62, z, fc([88, 116, 136], z)); faceQ(x - 19, x + 19, 62, 70, z, fc([66, 88, 106], z)); }
+      else { poly([V3(x - 15, 0, z), V3(x + 15, 0, z), V3(x + 3, 54, z), V3(x - 3, 54, z)], fc([232, 112, 52], z)); poly([V3(x - 9.5, 22, z - 0.3), V3(x + 9.5, 22, z - 0.3), V3(x + 7, 32, z - 0.3), V3(x - 7, 32, z - 0.3)], fc([240, 238, 232], z)); }
+    });
+  }
+}
+
+// 電柱・街灯・電線。電柱は1200cmごとに、左右交互に立つ
+function drawPole(m, z) {
+  const sx = m % 2 === 0 ? 1 : -1, x = sx * 139, col = fc([78, 72, 70], z);
+  put(z, () => {
+    faceQ(x - 8, x + 8, 0, 820, z, col);
+    faceQ(x - 62 * (sx > 0 ? 1 : 0.2), x + 62 * (sx > 0 ? 0.2 : 1), 742, 752, z, col); faceQ(x - 40 * (sx > 0 ? 1 : 0.2), x + 40 * (sx > 0 ? 0.2 : 1), 682, 690, z, col);
+    if (hash(m * 1.9) > 0.5) faceQ(x - sx * 10, x - sx * 44, 560, 640, z - 1, fc([112, 110, 112], z));          // 変圧器
+    line3(V3(x, 512, z), V3(x - sx * 46, 530, z), col, 4);                                                       // 街灯
+    faceQ(x - sx * 40, x - sx * 70, 522, 534, z - 1, fe([255, 240, 210], z));
+    glow(V3(x - sx * 55, 520, z), 130, '255,224,170', 0.7);
+    glow(V3(x - sx * 55, 520, z), 460, '255,206,150', 0.12);
+  });
+  // 次の電柱(1200cm先、反対側)へ電線を渡す。少したるませる
+  const zn = z + 1200, wcol = fc([44, 40, 52], z + 300, 0.85);
+  put(zn + 1, () => {
+    for (const [y, dx] of [[748, -40], [748, 20], [688, -24]]) {
+      let prev = V3(x + dx * sx, y, z);
+      for (let k = 1; k <= 6; k++) { const t = k / 6, q = V3(lerp(x + dx * sx, -x - dx * sx, t), y - 46 * 4 * t * (1 - t), lerp(z, zn, t)); line3(prev, q, wcol, 1.4); prev = q; }
+    }
+  });
+}
+
+function drawWorld() {
+  // ---- 空 ----
+  const vp = proj(V3(cam.p.x, cam.p.y, cam.p.z + 1e6)), hz = vp.y;
+  const sky = ctx.createLinearGradient(0, hz - Hh * 0.95, 0, hz);
+  sky.addColorStop(0, '#1e2350'); sky.addColorStop(0.4, '#4b4488'); sky.addColorStop(0.7, '#b06c92'); sky.addColorStop(0.9, '#f0a27c'); sky.addColorStop(1, '#ffc78a');
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, W, Hh);
+  for (let k = 0; k < 26; k++) {                                   // 一番星
+    const x = hash(k * 1.7) * W, y = hz - Hh * (0.5 + hash(k * 2.9) * 0.45);
+    ctx.fillStyle = 'rgba(255,255,255,' + (0.25 + hash(k * 4.1) * 0.5).toFixed(2) + ')'; ctx.fillRect(x, y, 1.4, 1.4);
+  }
+  const sun = ctx.createRadialGradient(vp.x, hz - Hh * 0.02, 0, vp.x, hz - Hh * 0.02, W * 0.75);
+  sun.addColorStop(0, 'rgba(255,226,170,0.62)'); sun.addColorStop(0.06, 'rgba(255,200,134,0.4)'); sun.addColorStop(0.5, 'rgba(255,170,110,0.12)'); sun.addColorStop(1, 'rgba(255,170,110,0)');
+  ctx.fillStyle = sun; ctx.fillRect(0, 0, W, Hh);
+  for (let k = 0; k < 5; k++) {                                    // 夕焼け雲
+    const x = vp.x + (hash(k * 3.3) - 0.5) * W * 1.5, y = hz - Hh * (0.1 + hash(k * 5.7) * 0.3), rw = W * (0.2 + hash(k * 7.1) * 0.25);
+    const gr = ctx.createLinearGradient(0, y - 9, 0, y + 9);
+    gr.addColorStop(0, 'rgba(255,196,160,0)'); gr.addColorStop(0.5, 'rgba(255,186,150,0.42)'); gr.addColorStop(1, 'rgba(160,96,130,0)');
+    ctx.fillStyle = gr; ctx.beginPath(); ctx.ellipse(x, y, rw, 9, 0, 0, TAU); ctx.fill();
+  }
+  for (let k = 0; k < 13; k++) {                                   // 遠くのビルの影
+    const x = vp.x + (k - 6 + hash(k * 9.1) * 0.6) * W * 0.085, h = Hh * (0.025 + hash(k * 2.3) * 0.085), w = W * (0.03 + hash(k * 6.7) * 0.035);
+    ctx.fillStyle = 'rgb(' + (170 - k % 3 * 12) + ',' + (104 - k % 3 * 6) + ',' + 122 + ')'; ctx.fillRect(x - w / 2, hz - h, w, h + 2);
+  }
+  ctx.fillStyle = 'rgb(' + FOG.join(',') + ')'; ctx.fillRect(0, hz, W, Hh - hz);
+
+  // ---- 地面(アスファルト、白線、側溝) ----
+  const ZS = [-700, 0, 250, 600, 1100, 1800, 2800, 4200, 7400];
+  for (let k = ZS.length - 2; k >= 0; k--) {
+    const a = ZS[k], b = ZS[k + 1], zm = (a + b) / 2;
+    floorQ(-150, 150, a, b, fc([104, 104, 118], zm));
+    for (const sx of [-1, 1]) {
+      floorQ(sx * 150, sx * 128, a, b, fc([138, 138, 144], zm), 0.06);
+      floorQ(sx * 128, sx * 125, a, b, fc([92, 92, 104], zm), 0.07);
+      floorQ(sx * 112, sx * 104, a, b, fc([206, 204, 198], zm), 0.06);
+    }
+  }
+  for (let k = 18; k >= -6; k--) {                                 // 側溝のふたの継ぎ目(近くだけ)
+    const z = k * 80 - (S.scroll % 80);
+    for (const sx of [-1, 1]) floorQ(sx * 150, sx * 128, z, z + 2.2, fc([102, 102, 110], z), 0.08);
+  }
+  const cb = Math.floor(S.scroll / 900);
+  for (let k = 5; k >= -1; k--) {                                  // マンホールと、道路を直した跡
+    const n = cb + k, z = k * 900 - (S.scroll % 900);
+    const px = (hash(n * 1.3) - 0.5) * 150, pw = 50 + hash(n * 2.9) * 70;
+    floorQ(px - pw, px + pw, z + 120, z + 120 + 160 + hash(n * 4.1) * 200, fc(hash(n * 5.3) > 0.5 ? [92, 92, 106] : [114, 114, 126], z + 200), 0.055);
+    const mx = (hash(n * 3.7) - 0.5) * 170, mz = z + 560, pts = [];
+    for (let a = 0; a < 12; a++) pts.push(V3(mx + Math.cos(a / 12 * TAU) * 31, 0.07, mz + Math.sin(a / 12 * TAU) * 31));
+    poly(pts, fc([78, 78, 90], mz));
+    floorQ(mx - 20, mx + 20, mz - 1.5, mz + 1.5, fc([108, 108, 120], mz), 0.08); floorQ(mx - 1.5, mx + 1.5, mz - 20, mz + 20, fc([108, 108, 120], mz), 0.08);
+  }
+
+  // ---- 両側の建物(遠い順) ----
+  inner = [];
+  const base = Math.floor(S.scroll / LOT), off = S.scroll % LOT;
+  for (let k = 12; k >= -2; k--) for (const sx of [-1, 1]) drawLot(sx, base + k, k * LOT - off);
+  const pb = Math.floor(S.scroll / 1200), poff = S.scroll % 1200;
+  for (let k = 5; k >= -2; k--) drawPole(pb + k, k * 1200 - poff + 300);
+  for (let k = 4; k >= -1; k--) {                                   // 街灯の下の明るい所
+    const m = pb + k, z = k * 1200 - poff + 300, sx = m % 2 === 0 ? 1 : -1, pts = [];
+    for (let a = 0; a < 14; a++) pts.push(V3(sx * 70 + Math.cos(a / 14 * TAU) * 120, 0.09, z + Math.sin(a / 14 * TAU) * 200));
+    poly(pts, fe([255, 216, 160], z, 0.1));
+  }
+
+  // ---- 道の中の物を、奥から順に描く(猫より手前の物は、猫の後で描く) ----
+  drawEntities();                                                 // 街の猫と障害物
+  inner.sort((a, b) => b.z - a.z);
+  for (const o of inner) if (o.z >= 34) o.fn();
+  // 進む先の夕日のまぶしさ
+  const bl = ctx.createRadialGradient(vp.x, hz, 0, vp.x, hz, W * 0.36);
+  bl.addColorStop(0, 'rgba(255,176,108,0.16)'); bl.addColorStop(1, 'rgba(255,150,90,0)');
+  ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = bl; ctx.fillRect(0, 0, W, Hh); ctx.globalCompositeOperation = 'source-over';
+}
+
+const prims = [];
+const BODYC = '#18181e', HLC = 'rgba(150,160,200,0.13)';
+let curBody = BODYC;                      // いま並べている猫の体の色
+const sph = (a, r, o) => prims.push({ t: 0, a, b: a, ra: r, rb: r, c: (o && o.c) || curBody, rim: o && o.rim });
+const cap = (a, b, ra, rb, o) => prims.push({ t: 0, a, b, ra, rb, c: (o && o.c) || curBody, rim: o && o.rim });
+function capsule2d(a, ar, b, br) {
+  const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy);
+  if (L > 0.01) {
+    const nx = -dy / L, ny = dx / L;
+    ctx.beginPath();
+    ctx.moveTo(a.x + nx * ar, a.y + ny * ar); ctx.lineTo(b.x + nx * br, b.y + ny * br);
+    ctx.lineTo(b.x - nx * br, b.y - ny * br); ctx.lineTo(a.x - nx * ar, a.y - ny * ar);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.beginPath(); ctx.arc(a.x, a.y, ar, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.arc(b.x, b.y, br, 0, TAU); ctx.fill();
+}
+
+// ============ 猫を描く(先頭の猫、仲間の猫、すわっている街の猫) ============
+let C = null;                             // いま描いている猫の状態(先頭の猫は S、仲間の猫はそれぞれの状態)
+// 壁走り・ジャンプ中は、猫全体を足元を軸に傾けて持ち上げる
+// 回転ジャンプ(C.spin)のときは、体の中心(高さ20cm)を軸に回す
+function xf(p) { const a = C.rho + (C.spin || 0), py = C.spin ? 20 : 0, c = Math.cos(a), s = Math.sin(a), dx = p.x - C.X - (C.spin ? C.ox || 0 : 0), ox = C.spin ? C.ox || 0 : 0; return V3(C.X + ox + dx * c - (p.y - py) * s, C.wy + py + dx * s + (p.y - py) * c, p.z); }
+function xfn(n) { const a = C.rho + (C.spin || 0), c = Math.cos(a), s = Math.sin(a); return V3(n.x * c - n.y * s, n.x * s + n.y * c, n.z); }
+// 毛の色(仮): 黒、白、茶トラ、灰、こげ茶、クリーム、濃い灰
+const COATS = [[24, 24, 30], [226, 220, 210], [216, 142, 74], [132, 130, 138], [98, 78, 64], [238, 228, 208], [70, 66, 72]];
+// 体の色に明るさ k をかけ、遠い猫は夕焼けのかすみの色に近づける
+function tint(k) {
+  const c = C.col || COATS[0], f = C.fog || 0;
+  return 'rgb(' + Math.round(lerp(clamp(c[0] * k, 0, 255), FOG[0], f)) + ',' + Math.round(lerp(clamp(c[1] * k, 0, 255), FOG[1], f)) + ',' + Math.round(lerp(clamp(c[2] * k, 0, 255), FOG[2], f)) + ')';
+}
+
+// 頭(丸い顔: 頭、ほっぺ、口元、耳、目、ひげ、鼻、口)。H は頭の中の位置を世界の位置に直す関数
+function addHead(H, Hn, head) {
+  sph(head, 5.5, false);
+  sph(H(V3(0, -1.9, 3.6)), 2.4, false);
+  const fwd = Hn(V3(0, 0, 1));
+  for (const sd of [-1, 1]) {
+    const fl = C.earFlat + (sd === C.twSide && C.twP < 1 ? 0.9 * Math.sin(Math.PI * C.twP) : 0);
+    sph(H(V3(sd * 2.9, -1.7, 1.4)), 3.4, false);
+    const e = [V3(sd * 5.1, 2.3, -0.4), V3(sd * 0.9, 4.9, 0.3), V3(sd * (4.3 + 0.6 * fl), 9.8 - 2.6 * fl, -0.6 - 2.6 * fl)];
+    const ec = mul(add(add(e[0], e[1]), e[2]), 1 / 3);
+    prims.push({ t: 1, pts: e.map(H), c: curBody });                                                    // 耳
+    prims.push({ t: 6, pts: e.map(q => H(add(mix(q, ec, 0.42), V3(0, -0.3, 0.5)))), n: fwd });         // 耳の内側
+    prims.push({ t: 2, a: H(V3(sd * 2.6, 0.58, 4.85)), n: Hn(norm(V3(sd * 1.5, 0.3, 4.6))), r: 1.75, op: C.eyeOpen, lk: C.look });   // 目
+    if (!C.lod) for (let w = 0; w < 3; w++) prims.push({ t: 3, a: H(V3(sd * 1.8, -1.6, 5.4)), b: H(V3(sd * 8.6, -0.3 - w * 1.25, 3.4)), n: fwd });
+  }
+  prims.push({ t: 4, a: H(V3(0, -0.75, 6.0)), n: fwd, r: 0.8 });                                       // 鼻
+  if (!C.lod) prims.push({ t: 7, n: fwd, pts: [V3(0, -1.5, 6.05), V3(-0.75, -2.8, 5.9), V3(-1.65, -2.2, 5.5), V3(0.75, -2.8, 5.9), V3(1.65, -2.2, 5.5)].map(H) });   // 口
+}
+
+// 走っている猫の部品を並べる(歩みの進み具合 phi のときの姿)。戻り値は頭の位置
+function buildCat(phi) {
+  const g = C.g, ox = C.ox || 0;
+  const P = pose(phi, g, { X: C.X + ox, lead: C.lead, headYaw: C.headYaw, headRoll: C.headRoll, t: C.t,
+    fx: C.wj || C.wk || C.noLatch ? null : C.fx, tail: C.tail, air: C.air, airPh: C.airPh, crouch: C.crouch, lean: C.lean });
+  prims.length = 0; curBody = tint(1);
+  // 胴
+  const NS = P.spine.length - 1, RB = [6.0, 6.7, 6.9, 6.5, 5.9];
+  const Rk = k => { const f = k / NS * 4, i = Math.min(3, Math.floor(f)); return lerp(RB[i], RB[i + 1], f - i); };
+  for (let k = 0; k < NS; k++) cap(P.spine[k], P.spine[k + 1], Rk(k), Rk(k + 1), false);
+  prims.push({ t: 5, pts: P.spine.map((q, k) => add(q, V3(0, Rk(k) * 0.5, 0))) });
+  sph(add(P.spine[0], V3(0, -0.4, -2.6)), 6.1, false);          // おしり
+  sph(add(P.spine[NS], V3(0, -1.2, 2.6)), 5.5, false);         // 胸
+  // 足(カメラから見て奥になる側を暗く、手前を明るくする)
+  const farK = clamp((cam.p.x - C.X - ox) / 40, -1, 1);
+  for (const L of P.legs) {
+    const o = { c: tint(lerp(0.55, 1.33, 0.5 + 0.5 * farK * L.side)), rim: !C.lod };
+    if (L.hind) {
+      cap(add(L.root, V3(0, 1.0, -0.5)), L.mid, 5.2, 3.1, o);
+      cap(L.mid, L.end, 2.9, 1.8, o);
+      cap(L.end, add(L.foot, V3(0, 1.5, 0)), 1.7, 1.5, o);
+      cap(add(L.foot, V3(0, 1.5, 0)), add(L.foot, V3(0, 1.4, 2.2)), 1.6, 1.7, o);
+    } else {
+      sph(add(L.root, V3(-L.side * 0.8, 4.0 + L.rise, -1.5)), 3.2, false);   // 肩甲骨の盛り上がり
+      cap(L.root, L.mid, 3.9, 2.6, o);
+      cap(L.mid, L.end, 2.4, 1.7, o);
+      cap(L.end, add(L.foot, V3(0, 1.4, 0.6)), 1.6, 1.8, o);
+    }
+  }
+  // 首・頭・しっぽ
+  cap(P.n0, P.head, 4.4, 3.6, false);
+  addHead(P.H, P.Hn, P.head);
+  for (let i = 0; i < 8; i++) cap(P.tail[i], P.tail[i + 1], lerp(1.5, 0.9, i / 8), lerp(1.5, 0.9, (i + 1) / 8), { rim: !C.lod });
+
+  const dz = C.zoff || 0, tilt = C.rho !== 0 || C.wy !== 0 || !!C.spin;
+  if (!tilt && !dz) return P.head;
+  const mv = p => { const q = tilt ? xf(p) : p; return dz ? V3(q.x, q.y, q.z + dz) : q; };
+  for (const q of prims) {
+    if (q.pts) q.pts = q.pts.map(mv);
+    if (q.b) q.b = mv(q.b);
+    if (q.a) q.a = mv(q.a);
+    if (q.n && tilt) q.n = xfn(q.n);
+  }
+  return mv(P.head);
+}
+
+// すわっている猫の部品を並べる。こちら(手前)を向いている。o.groom が真なら毛づくろい(前足をなめる)
+function buildSit(x, y, z, o) {
+  C = { col: o.col, fog: o.fog || 0, lod: !!o.lod, look: o.look === undefined ? 0.5 : o.look, eyeOpen: o.eyeOpen === undefined ? 1 : o.eyeOpen,
+    earFlat: 0, twSide: 0, twP: 1, rho: 0, wy: 0, X: x };
+  prims.length = 0; curBody = tint(1);
+  const B = (dx, dy, dz) => V3(x + dx, y + dy, z + dz);
+  const nod = o.groom ? 0.5 + 0.5 * Math.sin(o.t * 6.5) : 0;                    // 毛づくろいの頭の上下
+  sph(B(0, 7.6, 3), 7.8, false);                                                // 腰
+  cap(B(0, 8.5, 2), B(0, 19.5, -4.5), 6.8, 5.4, false);                         // 胴(少し前に傾く)
+  for (const sd of [-1, 1]) {
+    cap(B(sd * 6, 4.5, 1), B(sd * 6.6, 2, -6.5), 3.5, 2.0, { c: tint(0.86) });   // 後ろ足
+    if (o.groom && sd === 1) cap(B(2.8, 17, -6.5), B(1.2, 21.5 - nod * 3, -11.5), 2.3, 1.9, { c: tint(1.15) });   // なめている前足
+    else cap(B(sd * 2.9, 17, -6.5), B(sd * 2.9, 1.9, -8.2), 2.3, 1.9, { c: tint(1.15) });                         // 前足
+  }
+  let prev = B(4, 2, 9);                                                        // 体に巻いたしっぽ
+  for (let i = 1; i <= 5; i++) { const a = i / 5 * 2.2, q = B(4 + 9 * Math.sin(a), 1.8, 9 * Math.cos(a) - 2); cap(prev, q, lerp(1.7, 1.1, i / 5), lerp(1.7, 1.1, (i + 1) / 5), false); prev = q; }
+  const yaw = Math.PI + (o.yaw || 0), ch = Math.cos(yaw), sh = Math.sin(yaw), pt = -0.55 * nod, cp = Math.cos(pt), sp = Math.sin(pt);
+  const head = B(0, 27 - nod * 5.5, -6.5 - nod * 3.5);
+  const Hn = l => { const yy = l.y * cp - l.z * sp, zz = l.y * sp + l.z * cp; return V3(l.x * ch + zz * sh, yy, -l.x * sh + zz * ch); };
+  const H = l => add(head, Hn(l));
+  cap(B(0, 20.5, -4.5), head, 4.4, 3.8, false);                                 // 首
+  addHead(H, Hn, head);
+  return head;
+}
+
+// いま作っているパスに、カプセル形(両端が丸い棒)を足す。回る向きをそろえてあるので、重なっても穴があかない
+function capPath(a, ar, b, br) {
+  const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy);
+  if (L > 0.01) {
+    const nx = -dy / L, ny = dx / L;
+    ctx.moveTo(a.x - nx * ar, a.y - ny * ar); ctx.lineTo(b.x - nx * br, b.y - ny * br); ctx.lineTo(b.x + nx * br, b.y + ny * br); ctx.lineTo(a.x + nx * ar, a.y + ny * ar); ctx.closePath();
+    ctx.moveTo(b.x + br, b.y); ctx.arc(b.x, b.y, br, 0, TAU);
+  }
+  ctx.moveTo(a.x + ar, a.y); ctx.arc(a.x, a.y, ar, 0, TAU);
+}
+
+// 並べた部品を、奥の物から順に描く
+function paintCat(headW) {
+  for (const q of prims) {
+    const m = q.pts ? q.pts[q.t === 5 ? q.pts.length >> 1 : q.t === 7 ? 0 : 2] : (q.b ? mix(q.a, q.b, 0.5) : q.a);
+    q.z = toCam(m).z + (q.t === 5 ? -0.5 : q.t === 6 ? -1 : q.t >= 2 ? -3 : 0);
+  }
+  prims.sort((p, q) => q.z - p.z);
+  const toC = norm(sub(cam.p, headW));
+  let open = null;                        // まとめて塗っている途中の色。同じ色が続く間は、1回の塗りにまとめる(動作を軽くするため)
+  const flush = () => { if (open !== null) { ctx.fill(); open = null; } };
+  for (const q of prims) {
+    if (q.t === 0) {
+      const a = proj(q.a), b = proj(q.b), ra = q.ra * a.s, rb = q.rb * b.s;
+      if (open !== q.c) { flush(); ctx.fillStyle = q.c; ctx.beginPath(); open = q.c; }
+      capPath(a, ra, b, rb);
+      if (q.rim) {                        // 上からの光が当たるふち(細い線)
+        flush();
+        ctx.strokeStyle = 'rgba(160,172,215,0.13)'; ctx.lineCap = 'round'; ctx.lineWidth = Math.max(0.8, 0.42 * Math.min(ra, rb));
+        ctx.beginPath(); ctx.moveTo(a.x + ra * 0.3, a.y - ra * 0.5); ctx.lineTo(b.x + rb * 0.3, b.y - rb * 0.5); ctx.stroke();
+      }
+      continue;
+    }
+    flush();
+    if (q.t === 5) {                      // 背中に当たる光(1本の線)
+      const p = q.pts.map(proj);
+      ctx.strokeStyle = HLC; ctx.lineWidth = 5.2 * p[p.length >> 1].s; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.beginPath(); p.forEach((o, k) => k ? ctx.lineTo(o.x, o.y) : ctx.moveTo(o.x, o.y)); ctx.stroke();
+    } else if (q.t === 1 || q.t === 6) {  // 耳、耳の内側(内側は顔がカメラの方を向いたときだけ見える)
+      if (q.t === 6 && dot(q.n, toC) < 0.15) continue;
+      const p = q.pts.map(proj);
+      ctx.fillStyle = q.t === 1 ? q.c : '#c9838f'; ctx.beginPath(); ctx.moveTo(p[0].x, p[0].y); ctx.lineTo(p[1].x, p[1].y); ctx.lineTo(p[2].x, p[2].y); ctx.closePath(); ctx.fill();
+    } else if (q.t === 2) {               // 目(顔がカメラの方を向いたときだけ見える)
+      const vis = dot(q.n, toC);
+      if (vis > 0.1) {
+        const p = proj(q.a), r = q.r * p.s, k = clamp(vis * 1.5, 0.3, 1), op = q.op;
+        ctx.fillStyle = '#f4d44a'; ctx.beginPath(); ctx.ellipse(p.x, p.y, r * k, r * op, 0, 0, TAU); ctx.fill();
+        ctx.fillStyle = '#0c0c10'; ctx.beginPath(); ctx.ellipse(p.x, p.y, r * k * lerp(0.36, 0.72, q.lk), r * 0.84 * op, 0, 0, TAU); ctx.fill();
+        if (op > 0.6 && r > 1.6) {        // 瞳の光
+          ctx.fillStyle = 'rgba(255,255,255,0.95)'; ctx.beginPath(); ctx.arc(p.x - r * k * 0.32, p.y - r * 0.36, r * 0.27, 0, TAU); ctx.fill();
+          ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.beginPath(); ctx.arc(p.x + r * k * 0.3, p.y + r * 0.34, r * 0.13, 0, TAU); ctx.fill();
+        }
+      }
+    } else if (q.t === 3) {               // ひげ
+      if (dot(q.n, toC) > 0.25) {
+        const a = proj(q.a), b = proj(q.b);
+        ctx.strokeStyle = 'rgba(235,235,245,0.6)'; ctx.lineWidth = Math.max(0.6, 0.1 * a.s); ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      }
+    } else if (q.t === 4) {               // 鼻
+      if (dot(q.n, toC) > 0.2) { const p = proj(q.a); ctx.fillStyle = '#e39aa6'; ctx.beginPath(); ctx.ellipse(p.x, p.y, q.r * p.s * 1.15, q.r * p.s * 0.8, 0, 0, TAU); ctx.fill(); }
+    } else if (q.t === 7) {               // 口(ωの形)
+      if (dot(q.n, toC) > 0.25) {
+        const p = q.pts.map(proj);
+        ctx.strokeStyle = 'rgba(215,215,228,0.6)'; ctx.lineWidth = Math.max(0.7, 0.16 * p[0].s); ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(p[0].x, p[0].y); ctx.quadraticCurveTo(p[1].x, p[1].y, p[2].x, p[2].y);
+        ctx.moveTo(p[0].x, p[0].y); ctx.quadraticCurveTo(p[3].x, p[3].y, p[4].x, p[4].y); ctx.stroke();
+      }
+    }
+  }
+  flush();
+}
+
+// 地面に落ちる影(体が地面から離れるほど小さく薄くなる)
+function catShadow() {
+  const bc = xf(V3(C.X + (C.ox || 0) + C.lead * 0.5, 20, 15)), ks = 1 / (1 + Math.max(0, bc.y - 20) / 70), z0 = 15 + (C.zoff || 0), sh = [];
+  for (let k = 0; k < 14; k++) { const a = k / 14 * TAU; sh.push(V3(bc.x + Math.cos(a) * 8 * ks, 0.1, z0 + Math.sin(a) * 23 * ks)); }
+  poly(sh, 'rgba(0,0,0,' + (0.32 * ks).toFixed(3) + ')');
+}
+
+// 先頭の猫を描く
+function drawCat() {
+  C = S; catShadow();
+  const w = S.wk;                          // 壁に触れる所の目じるし(猫の後ろの壁に出す。近づくほど強く光り、触れている間はいちばん強い)
+  if (w && w.ph !== 'drop') {
+    const ts = w.ph === 'fly' ? -w.side : w.side, dist = Math.max(0, WK.XC - ts * S.X), a = w.ph === 'cling' ? 1 : clamp(1 - dist / 200, 0, 1);
+    glow(V3(ts * 149, S.wy + 12, 18), 22 + 16 * a, w.ph === 'cling' ? '255,244,170' : '180,230,255', 0.2 + 0.4 * a);
+  }
+  // 速い動きは、1コマの間の姿を数枚重ねて「ぶれ」として見せる(足のちらつきを抑える)。重い端末や、仲間が多いときは枚数を減らす
+  const span = S.g.f * S.dtLast * 0.7, busy = G.herd.length > 6;
+  const n = S.slowF > 0.026 || span < 0.03 ? 1 : span < 0.042 || busy ? 3 : span < 0.055 ? 4 : 6;
+  S.blurN = n;
+  if (n === 1) { paintCat(buildCat(S.phi)); return; }
+  actx.clearRect(0, 0, ac.width, ac.height);
+  for (let i = 0; i < n; i++) {
+    lctx.clearRect(0, 0, W, Hh);
+    ctx = lctx; paintCat(buildCat(S.phi - span * i / n)); ctx = mainCtx;
+    actx.globalAlpha = 1 / n; actx.drawImage(lc, 0, 0);
+  }
+  mainCtx.save(); mainCtx.setTransform(1, 0, 0, 1, 0, 0); mainCtx.drawImage(ac, 0, 0); mainCtx.restore();
+}
+
+function drawRush() {                     // 速いときに、進む先から外へ流れる細い線
+  const q = S.rush * (1 - S.camA / 80);
+  if (q < 0.04) return;
+  const vp = proj(V3(cam.p.x, cam.p.y * 0.4, cam.p.z + 1e6)), maxR = Math.hypot(W, Hh) * 0.62;
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 22; i++) {
+    const ang = hash(i * 3.1) * TAU, t = frac(S.t * (1.3 + hash(i + 9) * 1.4) + hash(i + 3));
+    const r0 = lerp(0.3, 1.05, t * t) * maxR, r1 = r0 + (0.05 + 0.13 * t) * maxR * q;
+    ctx.strokeStyle = 'rgba(255,255,255,' + (0.30 * q * Math.sin(Math.PI * t)).toFixed(3) + ')';
+    ctx.lineWidth = 1 + 1.6 * t;
+    ctx.beginPath(); ctx.moveTo(vp.x + Math.cos(ang) * r0, vp.y + Math.sin(ang) * r0);
+    ctx.lineTo(vp.x + Math.cos(ang) * r1, vp.y + Math.sin(ang) * r1); ctx.stroke();
+  }
+}
+
+// ============ 遊びの仕組み(段階1〜2) ============
+// 距離の単位は cm。先頭の猫は z=0 付近にいて、街の方が S.scroll(進んだ距離)だけ手前へ流れる。
+// 物(街の猫、障害物、アイテム)は「スタートからの距離 d」を持ち、画面上の奥行きは d - S.scroll になる。
+function mulberry(a) {                    // 乱数(同じ番号から始めると、毎回同じ並びになる。テストで使う)
+  return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+const G = { mode: 'title', time: 0, herd: [], gone: [], ents: [], hist: [], extra: 0, nextD: 1200, chunk: 0, rnd: mulberry(1),
+  inv: 0, hitStop: 0, shake: 0, fx: [], parts: [], spawn: false, fixedV: null, overT: 0, hits: 0, joined: 0, jumps: 0, best: 0,
+  gauge: 0, fever: 0, shield: false, bonus: 0, combo: 0, comboT: 0, tricks: 0, kicks: 0, kickMax: 0, clings: 0, justs: 0, kickB: 0, near: 0, nearRow: 0, slowT: 0, paused: false, testing: false,
+  nextMile: 100, shown: 0, pop: 0, flash: 0 };
+const MAXH = 18;                          // 画面に描く仲間の上限(これを超えた分は数だけ数える)
+const LANES = [-70, -35, 0, 35, 70];
+const FEVER_T = 6, NEAR = 14;             // まっしぐらの長さ(秒)、ギリギリと見なすすき間(cm)
+// 速さ(0〜1)。走る速さ(時速約11km)から始まり、10秒で全力疾走、その後も最高速(時速約53km)へ近づく
+const speedAt = t => 0.6 + 0.28 * (1 - Math.exp(-t / 12)) + 0.12 * (1 - Math.exp(-t / 50));
+const count = () => G.herd.length + G.extra;                    // 仲間の数
+const mult = () => 1 + count() * 0.1;                           // 得点の倍率
+const meters = () => Math.floor(S.scroll / 100);                // 進んだ距離(m)
+const score = () => Math.round(meters() * mult()) + count() + G.bonus;   // 得点 = 距離(m) × 倍率 + 仲間の数 + ボーナス
+
+function reset(seed, opt) {
+  opt = opt || {};
+  Object.assign(G, { mode: opt.mode || 'play', time: 0, herd: [], gone: [], ents: [], hist: [], extra: 0, nextD: 1200, chunk: 0,
+    rnd: mulberry(seed === undefined ? (Date.now() % 100000) + 1 : seed), inv: 0, hitStop: 0, shake: 0, fx: [], parts: [],
+    spawn: opt.spawn !== false, fixedV: opt.fixedV === undefined ? null : opt.fixedV, overT: 0, hits: 0, joined: 0, jumps: 0,
+    gauge: 0, fever: 0, shield: false, bonus: 0, combo: 0, comboT: 0, tricks: 0, kicks: 0, kickMax: 0, clings: 0, justs: 0, kickB: 0, near: 0, nearRow: 0, slowT: 0, paused: false,
+    nextMile: 100, shown: 0, pop: 0, flash: 0 });
+  Object.assign(S, { v: 0.45, vT: 0.6, phi: 0, X: 0, tx: 0, txRaw: 0, vx: 0, lead: 0, lean: 0, scroll: 0, wj: null, wk: null, kb: 0, touchSide: 0, jp: null, sl: null, spin: 0, boost: 1,
+    wy: 0, rho: 0, air: 0, airPh: 0, crouch: 0, look: 0, lookT: 0, headYaw: 0, headRoll: 0, wjCool: false, wjB: 0, herdB: 0, camX: 0, rush: 0,
+    keyDir: 0, drag: false, held: false, shx: 0, shy: 0, camA: 0, slow: false });
+  S.g = gaitAt(S.v);
+  for (let i = 0; i < 4; i++) { S.fx[i] = S.fl[i] = footWidth(i, S.g); S.st[i] = false; }
+  S.tail.fill(0);
+}
+
+// ---- 効果音(プログラムで合成する。音のファイルは使わない) ----
+const AU = { ctx: null, on: true };
+function audioInit() {
+  const A = window.AudioContext || window.webkitAudioContext;
+  if (!A) return;
+  try { if (!AU.ctx) AU.ctx = new A(); if (AU.ctx.state === 'suspended') AU.ctx.resume(); } catch (err) { AU.ctx = null; }   // 音が出せない環境でも遊べる
+}
+function tone(f0, f1, dur, type, vol, delay) {
+  const c = AU.ctx; if (!c || !AU.on || G.testing) return;
+  try {
+    const t = c.currentTime + (delay || 0), o = c.createOscillator(), g = c.createGain();
+    o.type = type || 'sine'; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t + dur);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(c.destination); o.start(t); o.stop(t + dur + 0.03);
+  } catch (err) { /* 音が出なくても遊びは止めない */ }
+}
+function noise(dur, vol, freq) {
+  const c = AU.ctx; if (!c || !AU.on || G.testing) return;
+  try {
+    const n = Math.floor(c.sampleRate * dur), buf = c.createBuffer(1, n, c.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2);
+    const src = c.createBufferSource(), g = c.createGain(), f = c.createBiquadFilter();
+    f.type = 'bandpass'; f.frequency.value = freq || 900; g.gain.value = vol; src.buffer = buf; src.connect(f); f.connect(g); g.connect(c.destination); src.start();
+  } catch (err) { /* 音が出なくても遊びは止めない */ }
+}
+function sfx(name, n) {
+  n = n || 0;
+  if (name === 'coin') { const f = 784 * Math.pow(2, Math.min(n, 14) / 12); tone(f, f * 1.5, 0.09, 'triangle', 0.1); }     // 続けて取るほど音が高くなる
+  else if (name === 'meow') { const k = Math.pow(2, (n % 8) / 12); tone(660 * k, 1050 * k, 0.09, 'sine', 0.13); tone(1050 * k, 760 * k, 0.17, 'sine', 0.11, 0.08); }
+  else if (name === 'jump') tone(300, 640, 0.14, 'sine', 0.09);
+  else if (name === 'kick') { const f = 196 * Math.pow(2, Math.min(n, 8) / 6); noise(0.06, 0.12, 500); tone(f, f * 2.2, 0.16, 'triangle', 0.11, 0.02); }
+  else if (name === 'spin') { tone(520, 1400, 0.3, 'triangle', 0.09); }
+  else if (name === 'trick') { tone(880, 880, 0.07, 'triangle', 0.1); tone(1320, 1320, 0.07, 'triangle', 0.1, 0.07); tone(1760, 1760, 0.14, 'triangle', 0.1, 0.14); }
+  else if (name === 'land') noise(0.07, 0.07, 300);
+  else if (name === 'cling') noise(0.16, 0.06, 3200);                          // 爪が壁にかかる音
+  else if (name === 'slide') noise(0.28, 0.07, 2200);
+  else if (name === 'near') { tone(1500, 480, 0.2, 'sawtooth', 0.05); tone(990, 1480, 0.12, 'triangle', 0.08, 0.16); }
+  else if (name === 'hit') { noise(0.22, 0.22, 400); tone(190, 60, 0.26, 'square', 0.09); }
+  else if (name === 'smash') { noise(0.16, 0.18, 700); tone(260, 90, 0.14, 'square', 0.07); }
+  else if (name === 'fever') [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, f, 0.12, 'triangle', 0.11, i * 0.07));
+  else if (name === 'bell') { tone(1568, 1568, 0.5, 'sine', 0.1); tone(2349, 2349, 0.4, 'sine', 0.06, 0.03); }
+  else if (name === 'mile') { tone(660, 660, 0.08, 'triangle', 0.08); tone(990, 990, 0.14, 'triangle', 0.08, 0.08); }
+  else if (name === 'over') tone(420, 150, 0.5, 'triangle', 0.1);
+}
+
+// ---- 得点が入る演出(文字、きらめき、ゲージ) ----
+function addFx(txt, p, col, size) { G.fx.push({ txt, p, col, t: 0, size: size || 1 }); }
+function burst(p, n, col, sp) {            // きらめきを散らす
+  if (G.testing) return;
+  for (let i = 0; i < n; i++) { const a = Math.random() * TAU, u = Math.random(), s = (sp || 150) * (0.4 + Math.random());
+    G.parts.push({ p: V3(p.x, p.y, p.z), v: V3(Math.cos(a) * s * 0.7, 60 + u * s, Math.sin(a) * s * 0.5), t: 0, life: 0.45 + Math.random() * 0.4, col, r: 1.4 + Math.random() * 1.8 }); }
+  if (G.parts.length > 260) G.parts.splice(0, G.parts.length - 260);
+}
+function reward(pts, txt, p, col, size) {  // ボーナス点が入る(まっしぐら中は2倍)
+  G.bonus += pts * (G.fever > 0 ? 2 : 1); G.pop = 1;
+  if (txt) addFx(txt, p, col || '#fff2a8', size);
+}
+function addGauge(n) { if (G.fever > 0) return; G.gauge = Math.min(100, G.gauge + n); if (G.gauge >= 100) startFever(); }
+function lookBack(side, dur) { S.lookSide = side; S.lookT = Math.max(S.lookT, dur); }       // こちらを振り向く
+function startFever() {                    // まっしぐら: しばらくの間、何に当たっても止まらず、加速して、近くの猫とにぼしを引き寄せる
+  G.fever = FEVER_T; G.gauge = 100; G.slowT = 0.4; G.flash = 1; sfx('fever');
+  addFx('まっしぐら!', V3(S.X, 62, 30), '#ffd24a', 1.7); burst(V3(S.X, 24, 15), 30, [255, 214, 90], 240); lookBack(S.camX >= S.X ? 1 : -1, 1.0);
+}
+function wallKick(n, sd, just) {           // 壁を蹴った(続けて蹴るほど点が増える。ぴったり合うと追加の点)
+  G.kicks++; G.kickMax = Math.max(G.kickMax, n); if (just) G.justs++;
+  const pts = 40 * n + (just ? 30 : 0), k = G.fever > 0 ? 2 : 1;
+  reward(pts, (just ? 'ぴったり! ' : '') + '壁キック' + (n > 1 ? '×' + n : '') + ' +' + pts * k, V3(sd * 104, S.wy + 46, 20), just ? '#fff09a' : '#b8f0ff', 1.15 + 0.1 * Math.min(n, 4) + (just ? 0.15 : 0));
+  addGauge(just ? 12 : 8); sfx('kick', n + (just ? 2 : 0)); burst(V3(sd * 147, S.wy + 8, 15), just ? 18 : 10, just ? [255, 240, 154] : [200, 224, 255], 200);
+  G.hitStop = 2; G.shake = Math.max(G.shake, 0.07); G.kickB = 1;                    // 一瞬止めて手ごたえを出し、蹴った後は勢いが増す
+}
+function trick() {                         // 回転ジャンプが決まった
+  G.tricks++; reward(100, '回転! +' + (G.fever > 0 ? 200 : 100), V3(S.X, S.wy + 46, 20), '#9fe8ff', 1.3); addGauge(12); sfx('trick'); burst(V3(S.X, S.wy + 20, 15), 16, [160, 232, 255], 190);
+}
+
+// ---- 物を置く ----
+const coat = () => COATS[1 + Math.floor(G.rnd() * (COATS.length - 1))];
+const addEnt = e => { G.ents.push(e); return e; };
+const stray = (x, d) => addEnt({ kind: 'stray', x, d, col: coat(), ph: G.rnd() });                       // 道にすわっている街の猫
+const wallcat = (side, d) => addEnt({ kind: 'wallcat', side, x: side * 138, d, col: coat(), ph: G.rnd() });   // 壁の棚にすわっている猫(壁走りで仲間にできる)
+const box = (x, d, tall) => addEnt({ kind: tall ? 'stack' : 'box', x, d, x0: x - 24, x1: x + 24, len: 36, h: tall ? 66 : 36, y0: 0 });   // 段ボール箱(高く積んだ物は2段ジャンプで越える)
+const bike = (side, d) => addEnt({ kind: 'bike', side, d, x0: side > 0 ? 14 : -146, x1: side > 0 ? 146 : -14, len: 14, h: 95, y0: 0 });  // 道の片側をふさぐ自転車
+const barrier = d => addEnt({ kind: 'barrier', d, x0: -142, x1: 142, len: 8, h: 30, y0: 0 });            // 道いっぱいの工事の柵(ジャンプか壁走りで越える)
+const tarp = d => addEnt({ kind: 'tarp', d, x0: -142, x1: 142, len: 8, h: 150, y0: 24 });                // 道いっぱいに下がった幕(すべり込みでくぐる)
+const item = (kind, x, d, y) => addEnt({ kind, x, d, y: y === undefined ? 16 : y, ph: G.rnd() });        // にぼし(点)、またたび(まっしぐら)、鈴(1回だけ身代わり)
+const fishLine = (x, d, n, gap) => { for (let i = 0; i < n; i++) item('fish', x, d + i * (gap || 60)); };
+const fishArc = (x, d, top) => { for (let i = -3; i <= 3; i++) item('fish', x, d + i * 46, 16 + (top - 16) * (1 - i * i / 9)); };   // 跳ぶ道すじに沿って並べる
+
+// 進む先に、決まった間隔で物を置いていく
+function spawn() {
+  while (G.spawn && G.nextD < S.scroll + 7000) {
+    const d = G.nextD, r = G.rnd, n = G.chunk++, lane = () => LANES[Math.floor(r() * 5)], side = () => r() < 0.5 ? 1 : -1;
+    // 最初は、やさしい物から順に出して操作を覚えてもらう。6つ目で必ずまたたびが出る
+    const first = [10, 0, 3, 7, 4, 8];
+    const pick = n < first.length ? first[n] : (n % 11 === 10 ? 8 : Math.floor(r() * 11));
+    if (pick === 0) { const k = 1 + Math.floor(r() * 3), x = lane(); for (let i = 0; i < k; i++) stray(x, d + i * 110); fishLine(-x || 35, d, 5); }
+    else if (pick === 1) { const x = lane(), tall = r() < 0.35; box(x, d, tall); fishArc(x, d + 18, tall ? 96 : 54); if (r() < 0.7) stray(x > 0 ? x - 70 : x + 70, d + 60); }
+    else if (pick === 2) { const s = side(); bike(s, d); stray(-s * 60, d + 40); fishLine(-s * 35, d - 200, 6); }
+    else if (pick === 3) { barrier(d); fishArc(lane(), d + 4, 50); stray(lane(), d + 320); }
+    else if (pick === 4) { const s = side(); for (let i = 0; i < 3; i++) wallcat(s, d + i * 170); }
+    else if (pick === 5) { barrier(d); const s = side(); wallcat(s, d - 40); wallcat(s, d + 130); fishArc(-s * 35, d + 4, 50); }
+    else if (pick === 6) { const x = lane(); box(x, d, true); box(x > 0 ? x - 70 : x + 70, d + 30, false); fishArc(x, d + 18, 100); }
+    else if (pick === 7) { tarp(d); fishLine(lane(), d - 120, 6, 48); stray(lane(), d + 300); }
+    else if (pick === 8) { item('matatabi', lane(), d + 100, 20); fishLine(0, d + 300, 8, 70); stray(-35, d + 420); stray(35, d + 560); }
+    else if (pick === 9) { item(r() < 0.5 ? 'bell' : 'fish', lane(), d, 18); for (let i = 0; i < 9; i++) item('fish', LANES[(i >> 1) % 5 === 0 ? 2 : 1 + (i % 3)], d + 120 + i * 62); }
+    else { for (let i = 0; i < 10; i++) item('fish', Math.sin(i * 0.7) * 58, d + i * 58); }        // にぼしの波
+    G.nextD += Math.max(820, S.g.V * 0.85) + r() * 260;
+  }
+  if (G.ents.length && G.ents[0].d < S.scroll - 500) G.ents = G.ents.filter(e => e.d > S.scroll - 500);   // 通り過ぎた物を消す
+}
+
+// ---- 仲間の猫 ----
+// i 番目の仲間の持ち場(先頭の猫から見た横のずれ x と、後ろへの距離 z)。2匹、3匹、4匹、3匹、4匹…と列を作る
+function slotOf(i) {
+  let r = 0, k = i, n = 2;
+  while (k >= (n = r === 0 ? 2 : r % 2 ? 3 : 4)) { k -= n; r++; }
+  return { x: (k - (n - 1) / 2) * 30, z: 36 * (r + 1) + (k % 2) * 6 };
+}
+// 先頭の猫が距離 s の地点にいたときの状態(仲間は、先頭の猫が通ったのと同じ所で、同じように跳んだり回ったり壁を走ったりする)
+function histAt(s) {
+  const h = G.hist;
+  for (let i = h.length - 1; i >= 0; i--) if (h[i].s <= s) return h[i];
+  return h[0] || { s: 0, X: S.X, wy: 0, rho: 0, spin: 0, air: 0, airPh: 0, crouch: 0, lead: 0, lean: 0, low: false };
+}
+function join(e) {
+  G.joined++; reward(20, '+1', V3(e.x, 40, 30), '#ffe58a', 1.15); addGauge(6); sfx('meow', G.joined); burst(V3(e.x, 18, 20), 12, [255, 226, 140]);
+  if (G.herd.length >= MAXH) { G.extra++; return; }
+  const sl = slotOf(G.herd.length);
+  G.herd.push({ col: e.col, phase: G.rnd(), sx: sl.x, sz: sl.z, joinK: 0, fromX: e.x, fromD: e.d, fromY: e.kind === 'wallcat' ? 42 : 0,
+    X: e.x, ox: 0, wy: 0, rho: 0, spin: 0, air: 0, airPh: 0, crouch: 0, lead: 0, lean: 0, headYaw: 0, headRoll: 0, tail: new Array(8).fill(e.x),
+    earFlat: 0.4, twSide: 0, twP: 1, look: 0, eyeOpen: 1, wj: true, zoff: 0, fog: 0, lod: true, wx: e.x, wyb: 0, low: false, g: S.g, t: 0 });
+}
+function scatter(f) { G.gone.push({ col: f.col, x: f.wx, z: f.zoff, dir: f.wx >= S.X ? 1 : -1, t: 0, phase: f.phase, tail: new Array(8).fill(f.wx) }); }   // 驚いて離れていく
+function lose(n) { for (let i = 0; i < n; i++) { if (G.extra > 0) G.extra--; else if (G.herd.length) scatter(G.herd.pop()); } }   // 仲間が n 匹離れる
+function updateHerd(dt) {
+  G.hist.push({ s: S.scroll, X: S.X, wy: S.wy, rho: S.rho, spin: S.spin, air: S.air, airPh: S.airPh, crouch: S.crouch, lead: S.lead, lean: S.lean, low: !!S.sl });
+  while (G.hist.length > 2 && G.hist[1].s < S.scroll - 420) G.hist.shift();
+  const depth = G.herd.length ? slotOf(G.herd.length - 1).z : 0;
+  S.herdB += (depth - S.herdB) * Math.min(1, dt * 2);
+  G.herd.forEach((f, i) => {
+    const sl = slotOf(i);
+    f.sx += (sl.x - f.sx) * Math.min(1, dt * 4); f.sz += (sl.z - f.sz) * Math.min(1, dt * 4);
+    const h = histAt(S.scroll - f.sz), sr = Math.abs(Math.sin(h.rho));
+    let ox = f.sx * (1 - 0.8 * sr) + Math.sin(S.t * 1.7 + f.phase * 9) * 2.5;      // 壁の上では、横に広がらず1列に近づく
+    if (sr < 0.05) ox = clamp(h.X + ox, -132, 132) - h.X;
+    let zoff = -f.sz, wy = h.wy;
+    if (f.joinK < 1) {                    // 仲間になった直後: もといた場所から、持ち場へ駆け寄る
+      f.joinK = Math.min(1, f.joinK + dt / 0.55);
+      const k = ease(f.joinK);
+      ox = lerp(f.fromX, h.X + ox, k) - h.X; zoff = lerp(f.fromD - S.scroll, -f.sz, k); wy = lerp(f.fromY, wy, k) + 9 * Math.sin(Math.PI * k);
+    }
+    Object.assign(f, { X: h.X, ox, wy, rho: h.rho, spin: h.spin, air: h.air, airPh: h.airPh, crouch: h.crouch, lead: h.lead, lean: h.lean, low: h.low, zoff, g: S.g, t: S.t + f.phase * 7 });
+    f.wx = h.X + ox * Math.cos(h.rho) - Math.sin(h.rho) * 20; f.wyb = wy + ox * Math.sin(h.rho);     // 当たり判定用の位置
+    f.tail[0] += (h.X + ox - f.tail[0]) * Math.min(1, dt * 30);
+    for (let k = 1; k < 8; k++) { f.tail[k] += (f.tail[k - 1] - f.tail[k]) * Math.min(1, dt * (26 - k * 1.5)); f.tail[k] = clamp(f.tail[k], f.tail[k - 1] - 2.2, f.tail[k - 1] + 2.2); }
+  });
+  for (const g of G.gone) { g.t += dt; g.x += g.dir * 240 * dt; g.z -= S.g.V * 0.5 * dt; for (let k = 0; k < 8; k++) g.tail[k] = g.x - g.dir * k * 1.5; }
+  if (G.gone.length) G.gone = G.gone.filter(g => g.t < 0.9);
+}
+
+// ---- 当たり判定 ----
+const isObs = e => e.h !== undefined;
+// 猫(横位置 xc、足元の高さ yb、頭の高さ top、奥行き zA〜zB)が当たる障害物を返す
+function catHits(xc, yb, top, zA, zB) {
+  for (const e of G.ents) {
+    if (!isObs(e) || e.hit) continue;
+    const ez = e.d - S.scroll;
+    if (zB > ez && zA < ez + e.len && xc + 8 > e.x0 && xc - 8 < e.x1 && yb < e.h - 4 && top > e.y0 + 3) return e;
+  }
+  return null;
+}
+function smash(e) {                        // 障害物を吹き飛ばす(まっしぐら中)
+  e.hit = true; reward(30, '+' + (G.fever > 0 ? 60 : 30), V3((e.x0 + e.x1) / 2 * 0.3 + S.X * 0.7, 46, 30), '#ffc27a', 1.15); G.shake = 0.1; sfx('smash');
+  burst(V3(clamp(S.X, e.x0, e.x1), 24, 30), 18, e.kind === 'barrier' ? [240, 198, 60] : e.kind === 'tarp' ? [70, 120, 200] : [198, 156, 106], 260);
+}
+function collide(dt) {
+  const xc = S.X - Math.sin(S.rho) * 20, yb = S.wy, top = yb + (S.sl ? 17 : 30), fev = G.fever > 0;
+  for (const e of G.ents) {
+    if (e.taken || isObs(e)) continue;
+    const ez = e.d - S.scroll;
+    if (e.kind === 'stray' || e.kind === 'wallcat') {              // 街の猫のそばを通ると仲間になる
+      const ok = e.kind === 'stray' ? Math.abs(xc - e.x) < (fev ? 120 : 40) && ez > -20 && ez < (fev ? 110 : 60) && (yb < 30 || fev)
+        : (fev || S.touchSide === e.side || (S.wk && S.wk.ph === 'cling' && S.wk.side === e.side)) && ez > -80 && ez < 300;      // 壁に触れると、近くの棚の猫がまとめて仲間になる
+      if (ok) { e.taken = true; join(e); }
+    } else {                                                        // アイテムを取る
+      if (fev && ez < 420 && ez > 0) { e.x += (xc - e.x) * Math.min(1, dt * 7); e.y += (yb + 16 - e.y) * Math.min(1, dt * 7); }   // まっしぐら中は引き寄せる
+      if (Math.abs(xc - e.x) < 30 && ez > -18 && ez < 58 && Math.abs(yb + 15 - e.y) < 36) {
+        e.taken = true;
+        const p = V3(e.x, e.y + 12, 26);
+        if (e.kind === 'fish') { G.combo++; G.comboT = 1.5; const pts = 10 + 2 * Math.min(G.combo, 20); reward(pts, G.combo % 5 === 0 ? G.combo + 'れんぞく!' : null, p, '#ffffff'); addGauge(2.2); sfx('coin', G.combo); burst(p, 4, [226, 232, 244], 110); }
+        else if (e.kind === 'matatabi') { addFx('またたび!', p, '#a8ff9a', 1.4); burst(p, 20, [168, 255, 154], 220); if (fev) G.fever = Math.min(FEVER_T, G.fever + 3); else { G.gauge = 100; startFever(); } }
+        else if (e.kind === 'bell') { G.shield = true; addFx('鈴のお守り', p, '#ffd24a', 1.2); sfx('bell'); burst(p, 12, [255, 214, 90]); }
+      }
+    }
+  }
+  // ギリギリ(当たらずに、すれすれを通り抜けた)を見つける
+  for (const e of G.ents) {
+    if (!isObs(e) || e.hit || e.passed) continue;
+    const ez = e.d - S.scroll;
+    if (ez < 36 && ez + e.len > 2) {
+      const over = xc + 8 > e.x0 && xc - 8 < e.x1;
+      const gap = over ? (yb >= e.h - 4 ? yb - (e.h - 4) : e.y0 + 3 - top) : (xc - 8 >= e.x1 ? xc - 8 - e.x1 : e.x0 - (xc + 8));
+      e.minGap = Math.min(e.minGap === undefined ? 1e9 : e.minGap, gap);
+    } else if (ez + e.len <= 2 && e.minGap !== undefined) {
+      e.passed = true;
+      if (fev) continue;
+      if (e.kind === 'tarp') { reward(30, 'くぐった! +30', V3(S.X, 40, 20), '#bfe0ff'); addGauge(8); }
+      else if (e.minGap >= 0 && e.minGap < NEAR) {                  // ギリギリ: 一瞬スローになって、猫がこちらを振り向く
+        G.near++; G.nearRow++; reward(50, 'ギリギリ! +50', V3(S.X, 48, 20), '#ff9ad0', 1.3); addGauge(14); G.slowT = 0.3; sfx('near');
+        lookBack((e.x0 + e.x1) / 2 >= S.X ? 1 : -1, Math.min(2.4, 1.15 + 0.35 * (G.nearRow - 1)));       // 続けて決めるほど、長くこちらを見る
+        burst(V3(S.X, 20, 10), 10, [255, 154, 208]);
+      } else G.nearRow = 0;
+    }
+  }
+  G.inv = Math.max(0, G.inv - dt);
+  const e = catHits(xc, yb, top, 2, 36);
+  if (e) {
+    if (fev) smash(e);
+    else if (G.inv <= 0) {                 // 先頭の猫が当たった
+      e.hit = true; G.hitStop = 3; G.shake = 0.18; G.combo = 0; G.nearRow = 0;
+      if (G.shield) { G.shield = false; G.inv = 0.9; addFx('鈴が守った!', V3(S.X, 44, 20), '#ffd24a', 1.2); sfx('bell'); burst(V3(S.X, 24, 15), 14, [255, 214, 90]); }
+      else if (count() > 0) { const n = Math.min(3, count()); lose(n); G.inv = 0.9; S.v *= 0.72; G.hits++; addFx('-' + n, V3(S.X, 44, 20), '#ff8a7a', 1.2); sfx('hit'); lookBack(S.camX >= S.X ? 1 : -1, 1.3); }   // 何事もなかった顔でこちらを見る
+      else { G.mode = 'ending'; sfx('hit'); sfx('over'); }           // 先頭の1匹だけのときに当たると終了
+    }
+  }
+  if (!fev) for (let i = G.herd.length - 1; i >= 0; i--) {     // 仲間が当たると、その1匹が離れる
+    const f = G.herd[i];
+    if (f.joinK < 1) continue;
+    const o = catHits(f.wx, f.wyb, f.wyb + (f.low ? 17 : 30), f.zoff + 2, f.zoff + 36);
+    if (o) { if (o.kind === 'box' || o.kind === 'stack') o.hit = true; scatter(f); G.herd.splice(i, 1); addFx('-1', V3(f.wx, 40, f.zoff + 20), '#ff8a7a'); }
+  }
+}
+
+// ---- 1コマ分進める(画面なしのテストからも呼ぶ) ----
+function step(dtReal) {
+  if (G.paused) return;
+  if (G.mode === 'over') { S.t += dtReal; G.overT += dtReal; updateFx(dtReal); return; }
+  const dt = dtReal * (G.slowT > 0 ? 0.42 : 1);                  // ギリギリのときなどは、一瞬スローにする
+  G.slowT = Math.max(0, G.slowT - dtReal);
+  if (S.keyDir) S.txRaw = clamp(S.txRaw + S.keyDir * 360 * dt, -125, 125);
+  else if (!S.drag) S.txRaw = clamp(S.txRaw, -70, 70);
+  S.held = S.drag || S.keyDir !== 0;
+  if (G.mode === 'play') {
+    G.time += dt; S.vT = G.fixedV === null ? speedAt(G.time) : G.fixedV;
+    if (G.fever > 0) {                     // まっしぐら中
+      G.fever -= dt; G.gauge = 100 * Math.max(0, G.fever) / FEVER_T;
+      if (G.fever <= 0) { G.fever = 0; G.gauge = 0; G.inv = 1.0; }
+    }
+    if (G.comboT > 0) { G.comboT -= dt; if (G.comboT <= 0) G.combo = 0; }
+    G.kickB = Math.max(0, G.kickB - dt * 1.6);
+    S.boost = (G.fever > 0 ? 1.3 : 1) * (1 + 0.22 * G.kickB);      // まっしぐら中は1.3倍。壁を蹴った直後も少し速くなる
+  } else if (G.mode === 'ending') { S.vT = 0; S.boost = 1; S.v *= Math.exp(-dt * 3.5); }
+  else S.vT = 0.3;                         // 題名の画面: ゆっくり歩く
+  update(dt);
+  if (G.mode === 'play') {
+    spawn(); collide(dt);
+    if (meters() >= G.nextMile) { addFx(G.nextMile + 'm!', V3(S.X, 70, 40), '#ffffff', 1.4); G.nextMile += 100; sfx('mile'); G.pop = 1; }
+  }
+  updateHerd(dt); updateFx(dt);
+  if (G.mode === 'ending' && S.v < 0.06 && !S.wk && !S.jp) { G.mode = 'over'; G.overT = 0; G.newBest = score() > G.best; G.best = Math.max(G.best, score()); }
+}
+
+function updateFx(dt) {
+  for (const f of G.fx) f.t += dt;
+  if (G.fx.length) G.fx = G.fx.filter(f => f.t < 1.0);
+  for (const q of G.parts) { q.t += dt; q.p.x += q.v.x * dt; q.p.y = Math.max(0.5, q.p.y + q.v.y * dt); q.p.z += (q.v.z - S.g.V * S.boost * 0.9) * dt; q.v.y -= 520 * dt; }
+  if (G.parts.length) G.parts = G.parts.filter(q => q.t < q.life);
+  G.shake = Math.max(0, G.shake - dt); G.pop = Math.max(0, G.pop - dt * 5); G.flash = Math.max(0, G.flash - dt * 2.5);
+  const k = G.shake / 0.18 * 7;
+  S.shx = k ? Math.sin(S.t * 91) * k : 0; S.shy = k ? Math.cos(S.t * 77) * k : 0;
+  G.shown += (score() - G.shown) * Math.min(1, dt * 10);          // 得点の数字は、数え上がるように増える
+}
+function drawFx() {
+  for (const q of G.parts) {               // きらめき
+    if (toCam(q.p).z < 8) continue;
+    const o = proj(q.p), a = clamp(1 - q.t / q.life, 0, 1);
+    ctx.fillStyle = 'rgba(' + q.col[0] + ',' + q.col[1] + ',' + q.col[2] + ',' + a.toFixed(2) + ')'; ctx.beginPath(); ctx.arc(o.x, o.y, Math.max(1, q.r * o.s * (0.5 + a)), 0, TAU); ctx.fill();
+  }
+  if (G.fever > 0 || G.flash > 0) {         // まっしぐら中は、画面のふちが金色に光る
+    const a = G.fever > 0 ? 0.2 + 0.07 * Math.sin(S.t * 14) : 0, gr = ctx.createRadialGradient(W / 2, Hh * 0.55, Math.min(W, Hh) * 0.3, W / 2, Hh * 0.55, Math.max(W, Hh) * 0.75);
+    gr.addColorStop(0, 'rgba(255,200,60,0)'); gr.addColorStop(1, 'rgba(255,196,60,' + a.toFixed(3) + ')');
+    ctx.fillStyle = gr; ctx.fillRect(0, 0, W, Hh);
+    if (G.flash > 0) { ctx.fillStyle = 'rgba(255,240,200,' + (0.5 * G.flash).toFixed(3) + ')'; ctx.fillRect(0, 0, W, Hh); }
+  }
+  ctx.textAlign = 'center';
+  for (const f of G.fx) {                  // +1 などの文字(出た瞬間に大きく弾んで、上へ流れて消える)
+    const q = proj(V3(f.p.x, f.p.y + f.t * 46, f.p.z)), a = clamp(1.5 - f.t / 0.62, 0, 1), sc = f.size * (1 + 0.5 * Math.max(0, 1 - f.t / 0.12));
+    ctx.font = '800 ' + Math.round(22 * sc) + 'px -apple-system, "Hiragino Sans", sans-serif';
+    ctx.globalAlpha = a; ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(20,16,30,0.75)'; ctx.strokeText(f.txt, q.x, q.y); ctx.fillStyle = f.col; ctx.fillText(f.txt, q.x, q.y); ctx.globalAlpha = 1;
+  }
+  ctx.textAlign = 'left';
+}
+
+// ---- 街の猫、障害物、アイテムを描く(見た目は仮) ----
+function solid(x0, x1, y0, y1, z0, z1, c) {      // 箱
+  if (cam.p.x < x0) wallQ(x0, z0, z1, y0, y1, fc(shade(c, 0.78), z0)); else if (cam.p.x > x1) wallQ(x1, z0, z1, y0, y1, fc(shade(c, 0.78), z0));
+  if (cam.p.y > y1) poly([V3(x0, y1, z0), V3(x1, y1, z0), V3(x1, y1, z1), V3(x0, y1, z1)], fc(shade(c, 1.16), z0));
+  faceQ(x0, x1, y0, y1, z0, fc(c, z0));
+}
+function ring3(p, rcm, col, wcm) {               // こちらを向いた輪(自転車の車輪)
+  if (toCam(p).z < 8) return;
+  const q = proj(p); ctx.strokeStyle = col; ctx.lineWidth = Math.max(0.6, wcm * q.s); ctx.beginPath(); ctx.arc(q.x, q.y, rcm * q.s, 0, TAU); ctx.stroke();
+}
+function drawObstacle(e, z) {
+  if (e.kind === 'box' || e.kind === 'stack') {
+    if (e.hit) { floorQ(e.x0 - 6, e.x1 + 8, z + 26, z + 62, fc([150, 118, 82], z), 0.12); return; }     // 当たった箱はつぶれる
+    solid(e.x0, e.x1, 0, 36, z, z + 36, [198, 156, 106]); faceQ(e.x - 3, e.x + 3, 0, 36, z - 0.3, fc([160, 122, 80], z));
+    if (e.kind === 'stack') { solid(e.x0 + 6, e.x1 - 6, 36, 66, z + 4, z + 32, [186, 144, 98]); faceQ(e.x - 2.5, e.x + 2.5, 36, 66, z + 3.7, fc([150, 114, 76], z)); }
+  } else if (e.kind === 'barrier') {
+    if (e.hit) { for (let i = 0; i < 12; i++) floorQ(-132 + i * 22, -110 + i * 22, z + 4, z + 18, fc(i % 2 ? [44, 44, 52] : [240, 198, 60], z), 0.12); return; }   // 当たった柵は倒れる
+    for (const x of [-124, 0, 124]) faceQ(x - 3, x + 3, 0, 30, z + 1, fc([150, 152, 160], z));
+    for (let i = 0; i < 12; i++) faceQ(-132 + i * 22, -110 + i * 22, 18, 30, z, fc(i % 2 ? [44, 44, 52] : [240, 198, 60], z));
+    for (const x of [-124, 124]) glow(V3(x, 36, z), 34, '255,90,60', 0.5);
+  } else if (e.kind === 'tarp') {                 // 道いっぱいに下がった青い幕。下にすき間がある
+    for (const x of [-139, 139]) faceQ(x - 4, x + 4, 0, 158, z + 1, fc([120, 122, 132], z));
+    faceQ(-143, 143, 150, 158, z + 1, fc([120, 122, 132], z));
+    if (e.hit) return;
+    faceQ(-135, 135, 24, 150, z, fc([58, 108, 190], z, 0.62));     // 先が少し透けて見える faceQ(-135, 135, 24, 32, z - 0.3, fc([40, 78, 150], z));
+    for (const y of [70, 112]) faceQ(-135, 135, y, y + 5, z - 0.3, fc([96, 146, 220], z, 0.8));
+    for (let i = 0; i < 5; i++) faceQ(-120 + i * 60 - 3, -120 + i * 60 + 3, 32, 150, z - 0.3, fc([46, 90, 166], z, 0.55));
+  } else if (e.kind === 'bike') {
+    if (e.hit) return;
+    const s = e.side, xr = s * 50, xf2 = s * 112, col = fc([40, 42, 54], z), fr = fc([204, 72, 66], z);
+    ring3(V3(xr, 33, z), 31, col, 3.4); ring3(V3(xf2, 33, z), 31, col, 3.4);
+    const bb = V3((xr + xf2) / 2 - s * 4, 31, z), seat = V3(xr + (xf2 - xr) * 0.3, 80, z), hd = V3(xf2 - (xf2 - xr) * 0.12, 86, z);
+    for (const [a, b] of [[V3(xr, 33, z), bb], [bb, seat], [seat, V3(xr, 33, z)], [seat, hd], [hd, bb], [hd, V3(xf2, 33, z)]]) line3(a, b, fr, 3.2);
+    line3(V3(seat.x - s * 9, 83, z), V3(seat.x + s * 9, 83, z), col, 5); line3(V3(hd.x, 86, z), V3(hd.x, 98, z), col, 2.6); line3(V3(hd.x - s * 10, 98, z), V3(hd.x + s * 8, 98, z), col, 3.2);
+    solid(Math.min(xf2 + s * 2, xf2 + s * 30), Math.max(xf2 + s * 2, xf2 + s * 30), 66, 92, z - 9, z + 9, [150, 152, 160]);   // 前かご
+  }
+}
+function drawItem(e, z) {                         // にぼし、またたび、鈴(ふわふわ浮いて、光っている)
+  const p = V3(e.x, e.y + 2.5 * Math.sin(S.t * 5 + e.ph * 9), z);
+  if (toCam(p).z < 8) return;
+  const q = proj(p), s = q.s, f = fogT(z);
+  if (e.kind === 'fish') {
+    glow(p, 15, '255,244,214', 0.3);
+    ctx.fillStyle = fe([226, 232, 244], z); ctx.beginPath(); ctx.ellipse(q.x, q.y, 6.4 * s, 2.5 * s, -0.2, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(q.x + 5 * s, q.y - 1 * s); ctx.lineTo(q.x + 9.4 * s, q.y - 4 * s); ctx.lineTo(q.x + 9 * s, q.y + 1.6 * s); ctx.closePath(); ctx.fill();
+    if (f < 0.4) { ctx.fillStyle = '#20222c'; ctx.beginPath(); ctx.arc(q.x - 3.6 * s, q.y + 0.2 * s, 0.8 * s, 0, TAU); ctx.fill(); }
+  } else if (e.kind === 'matatabi') {
+    glow(p, 44 + 8 * Math.sin(S.t * 6), '160,255,150', 0.55);
+    ctx.fillStyle = fe([96, 190, 96], z);
+    for (const a of [-0.9, 0, 0.9]) { ctx.beginPath(); ctx.ellipse(q.x + Math.sin(a) * 6.5 * s, q.y - Math.cos(a) * 6.5 * s, 3.6 * s, 7.4 * s, a, 0, TAU); ctx.fill(); }
+    ctx.fillStyle = fe([240, 246, 220], z); ctx.beginPath(); ctx.arc(q.x, q.y + 1.5 * s, 3.4 * s, 0, TAU); ctx.fill();
+  } else {
+    glow(p, 30, '255,214,90', 0.5);
+    ctx.fillStyle = fe([246, 200, 70], z); ctx.beginPath(); ctx.arc(q.x, q.y, 7 * s, 0, TAU); ctx.fill();
+    ctx.fillStyle = fe([255, 236, 150], z); ctx.beginPath(); ctx.arc(q.x - 2.2 * s, q.y - 2.4 * s, 2.2 * s, 0, TAU); ctx.fill();
+    ctx.strokeStyle = fe([110, 80, 20], z); ctx.lineWidth = Math.max(0.8, 1.3 * s); ctx.beginPath(); ctx.moveTo(q.x - 4.6 * s, q.y + 1.6 * s); ctx.lineTo(q.x + 4.6 * s, q.y + 1.6 * s); ctx.stroke();
+  }
+}
+function drawEntities() {
+  for (const e of G.ents) {
+    const z = e.d - S.scroll;
+    if (z < -260 || z > 6400) continue;
+    if (e.kind === 'stray' || e.kind === 'wallcat') {
+      if (e.taken) continue;
+      put(z, () => {
+        const wall = e.kind === 'wallcat', y = wall ? 42 : 0, sx = e.side, f = fogT(z) * 0.85;
+        if (wall) {                      // 壁の棚
+          faceQ(sx * 150, sx * 124, 34, 42, z - 17, fc([112, 90, 74], z)); wallQ(sx * 124, z - 17, z + 17, 34, 42, fc([134, 108, 88], z));
+          if (cam.p.y > 42) poly([V3(sx * 150, 42, z - 17), V3(sx * 124, 42, z - 17), V3(sx * 124, 42, z + 17), V3(sx * 150, 42, z + 17)], fc([156, 128, 104], z));
+        } else { const sh = []; for (let k = 0; k < 12; k++) { const a = k / 12 * TAU; sh.push(V3(e.x + Math.cos(a) * 12, 0.1, z + Math.sin(a) * 14)); } poly(sh, 'rgba(0,0,0,0.28)'); }
+        glow(V3(e.x, y + 16, z), 44 + 6 * Math.sin(S.t * 4 + e.ph * 9), '255,228,160', 0.26);          // 仲間にできる目じるし
+        const bl = frac(S.t * 0.31 + e.ph) > 0.96 ? 0.12 : 1;                                        // ときどきまばたきする
+        paintCat(buildSit(e.x, y, z, { col: e.col, fog: f, lod: z > 1500, look: 0.55, eyeOpen: bl, yaw: clamp((S.X - e.x) / Math.max(120, z) * 0.9, -0.7, 0.7) }));
+      });
+    } else if (!isObs(e)) { if (!e.taken) put(z, () => drawItem(e, z)); }
+    else if (e.hit && e.kind !== 'tarp') drawObstacle(e, z);          // つぶれた箱・倒れた柵は地面の物なので、猫より先に描く
+    else put(z, () => drawObstacle(e, z));
+  }
+}
+// 仲間の猫、離れていく猫、手前にある物を、奥から順に描く
+function drawFront() {
+  const list = inner.filter(o => o.z < 34);
+  const nDraw = S.slowF > 0.03 ? 8 : MAXH;     // 動作が重いときは、描く仲間を減らす
+  G.herd.forEach((f, i) => { if (i < nDraw) list.push({ z: f.zoff + 15, fn: () => { C = f; catShadow(); paintCat(buildCat(S.phi + f.phase)); } }); });
+  for (const g of G.gone) list.push({ z: g.z + 15, fn: () => {
+    C = { col: g.col, fog: 0, lod: true, g: S.g, X: g.x, ox: 0, lead: g.dir * 5, headYaw: g.dir * 0.4, headRoll: 0, t: S.t, wj: true, tail: g.tail, air: 0, airPh: 0, crouch: 0, lean: 0, wy: 0, rho: 0, spin: 0,
+      earFlat: 0.9, twSide: 0, twP: 1, look: 0, eyeOpen: 1, zoff: g.z };
+    ctx.globalAlpha = clamp(1.6 - g.t / 0.55, 0, 1); paintCat(buildCat(S.phi + g.phase)); ctx.globalAlpha = 1;
+  } });
+  list.sort((a, b) => b.z - a.z);
+  for (const o of list) o.fn();
+  C = S;
+  if (G.shield && G.mode !== 'over') glow(V3(S.X, S.wy + 24, 30), 20 + 3 * Math.sin(S.t * 8), '255,214,90', 0.7);    // 鈴のお守りを持っている目じるし
+}
+// 失敗したとき: 先頭の猫が立ち止まり、何事もなかったように毛づくろいを始める
+function drawGroom() {
+  const sh = []; for (let k = 0; k < 12; k++) { const a = k / 12 * TAU; sh.push(V3(S.X + Math.cos(a) * 12, 0.1, 15 + Math.sin(a) * 14)); }
+  poly(sh, 'rgba(0,0,0,0.3)');
+  paintCat(buildSit(S.X, 0, 15, { col: S.col, groom: G.overT > 0.5, t: G.overT, look: 0.3, yaw: 0.25 }));
+  C = S;
+}
+
+function drawHud() {
+  if (G.mode === 'title') return;
+  const f = '-apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif';
+  ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 6; ctx.fillStyle = 'rgba(255,255,255,0.96)';
+  ctx.font = '700 22px ' + f; ctx.fillText('仲間 ' + count(), 14, 32);
+  ctx.font = '500 13px ' + f; ctx.fillText(meters() + ' m' + (G.shield ? '  鈴' : ''), 14, 52);
+  ctx.textAlign = 'center';                // 得点(入った瞬間に大きく弾む)
+  ctx.font = '800 ' + Math.round(30 * (1 + 0.22 * G.pop)) + 'px ' + f; ctx.fillStyle = G.fever > 0 ? '#ffd24a' : 'rgba(255,255,255,0.98)';
+  ctx.fillText(String(Math.round(G.shown)), W / 2, 38);
+  ctx.font = '700 13px ' + f; ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  ctx.fillText('×' + mult().toFixed(1) + (G.fever > 0 ? '  ボーナス2倍' : '') + (G.combo >= 3 ? '   ' + G.combo + 'れんぞく' : ''), W / 2, 58);
+  ctx.shadowBlur = 0; ctx.shadowColor = 'transparent';
+  const bw = Math.min(220, W * 0.52), bx = W / 2 - bw / 2, by = 68;      // またたびゲージ
+  ctx.fillStyle = 'rgba(10,10,20,0.45)'; ctx.fillRect(bx - 2, by - 2, bw + 4, 12);
+  const gr = ctx.createLinearGradient(bx, 0, bx + bw, 0); gr.addColorStop(0, '#7be07a'); gr.addColorStop(1, '#ffd24a');
+  ctx.fillStyle = G.fever > 0 ? (Math.sin(S.t * 20) > 0 ? '#ffe98a' : '#ffc23a') : gr; ctx.fillRect(bx, by, bw * G.gauge / 100, 8);
+  if (G.fever > 0) { ctx.font = '800 16px ' + f; ctx.fillStyle = '#ffd24a'; ctx.strokeStyle = 'rgba(20,16,30,0.8)'; ctx.lineWidth = 4; ctx.strokeText('まっしぐら!', W / 2, by + 30); ctx.fillText('まっしぐら!', W / 2, by + 30); }
+  ctx.textAlign = 'left';
+}
+
+// ---- 題名・結果・一時停止の画面(見た目は仮) ----
+const ov = document.getElementById('ov'), ovTitle = document.getElementById('ovTitle'), ovBody = document.getElementById('ovBody'), goBtn = document.getElementById('go'), pauseBtn = document.getElementById('pauseBtn');
+let goAction = () => {};
+// 左右の動かし方: 'drag' = なぞった分だけ動く、'lane' = はじくと1列動く(道は3列)。運用者に両方を試してもらうために選べるようにしてある
+let ctrl = 'drag';
+try { const c = localStorage.getItem('nekoCtrl'); if (c === 'drag' || c === 'lane') ctrl = c; } catch (err) { /* 保存できない環境でも遊べる */ }
+const ctrlRow = () => '<p class="lbl">左右の動かし方(両方ためせます)</p><div class="row2"><button class="sub ctl' + (ctrl === 'drag' ? ' on' : '') + '" data-c="drag">なぞって動く</button><button class="sub ctl' + (ctrl === 'lane' ? ' on' : '') + '" data-c="lane">はじいて動く</button></div>';
+function bindCtl(refresh) {
+  for (const b of ovBody.querySelectorAll('.ctl')) b.addEventListener('click', () => {
+    ctrl = b.dataset.c; try { localStorage.setItem('nekoCtrl', ctrl); } catch (err) { /* 保存できなくてもよい */ }
+    refresh();
+  });
+}
+function howTo() {
+  const move = ctrl === 'drag' ? '<li><b>左右になぞる</b>: なぞった分だけ猫が動く</li>'
+    : '<li><b>左右へはじく</b>: 1回で1列動く(道は3列)</li>';
+  const wall = ctrl === 'drag' ? 'ジャンプして、空中で道の端より外へなぞると壁へ寄る(ななめ上へなぞってもよい)'
+    : 'ななめ上へはじく、または空中で横へはじくと壁へ寄る。端の列で外へはじいても壁へ跳ぶ';
+  return '<ul>' + move + '<li><b>上へはじく</b>: ジャンプ。空中でもう一度はじくと、回転しながら高く跳ぶ</li><li><b>壁キック</b>: ' + wall + '。<b>壁に触れた瞬間に、たたくか上へはじく</b>と、蹴って反対の壁へ高く跳ぶ。反対の壁でも合わせると続けて蹴れる。合わなくても滑り降りるだけで損はしない</li><li><b>下へはじく</b>: すべり込み(青い幕をくぐる)</li><li>街の猫のそばを通ると仲間になる。にぼしを続けて取ると点が増える</li><li>またたびを取るか、ゲージがたまると「まっしぐら」。すれすれでよけると「ギリギリ」</li></ul>';
+}
+function titleBody() {
+  ovBody.innerHTML = ctrlRow() + howTo() + '<p class="small" style="margin:0 0 12px">パソコン: ←→で移動(空中で押し続けると壁へ寄る)、スペースでジャンプと蹴る合図、↓ですべり込み、Pで一時停止</p>';
+  bindCtl(titleBody);
+}
+function showTitle() {
+  reset(1, { mode: 'title', spawn: false });
+  ovTitle.textContent = '猫が街を走り抜ける(題名は未定)';
+  titleBody();
+  goBtn.textContent = '走り出す'; goAction = start; ov.classList.remove('top'); ov.hidden = false; pauseBtn.hidden = true;
+}
+function showResult() {
+  ovTitle.textContent = G.newBest && G.best > 0 ? '新記録!' : 'おつかれさま';
+  ovBody.innerHTML = '<table><tr><td>進んだ距離</td><td>' + meters() + ' m</td></tr><tr><td>連れて帰った仲間</td><td>' + count() + ' 匹(×' + mult().toFixed(1) + ')</td></tr><tr><td>ボーナス</td><td>' + G.bonus + '</td></tr><tr><td>ギリギリ / 回転 / 壁キック</td><td>' + G.near + ' / ' + G.tricks + ' / ' + G.kicks + ' 回(ぴったり ' + G.justs + ')</td></tr></table><div class="small" style="margin:0">得点(これまでの最高 ' + G.best + ')</div><div class="big">' + score() + '</div>';
+  goBtn.textContent = 'もう一度'; goAction = start; ov.classList.add('top'); ov.hidden = false; pauseBtn.hidden = true;
+}
+function pauseBody() {
+  ovBody.innerHTML = '<p class="small" style="margin:0 0 14px">いまの得点 ' + score() + ' / 仲間 ' + count() + ' 匹 / ' + meters() + ' m</p>' + ctrlRow() + '<div class="row2"><button id="sndBtn" class="sub">' + (AU.on ? '音: オン' : '音: オフ') + '</button><button id="retryBtn" class="sub">最初から</button></div>';
+  document.getElementById('sndBtn').addEventListener('click', ev => { AU.on = !AU.on; ev.target.textContent = AU.on ? '音: オン' : '音: オフ'; });
+  document.getElementById('retryBtn').addEventListener('click', start);
+  bindCtl(pauseBody);
+}
+function showPause() {
+  if (G.mode !== 'play' || G.paused) return;
+  G.paused = true; S.drag = false; S.keyDir = 0; keys.left = keys.right = false; gs = null;
+  ovTitle.textContent = '一時停止';
+  pauseBody();
+  goBtn.textContent = 'つづける'; goAction = resume; ov.classList.remove('top'); ov.hidden = false; pauseBtn.hidden = true;
+}
+function resume() { G.paused = false; ov.hidden = true; pauseBtn.hidden = false; last = undefined; }
+function start() { audioInit(); reset(); ov.hidden = true; pauseBtn.hidden = false; last = undefined; }
+goBtn.addEventListener('click', () => goAction());
+pauseBtn.addEventListener('click', showPause);
+document.addEventListener('visibilitychange', () => { if (document.hidden) showPause(); });      // 画面を離れたら自動で一時停止する
+
+let last;
+function frame(ts) {
+  const raw = last ? (ts - last) / 1000 : 0, dt = Math.min(0.033, raw); last = ts;
+  if (raw > 0) S.slowF += (Math.min(0.1, raw) - S.slowF) * 0.05;     // 1コマにかかる時間の平均
+  if (!S.pause) { if (G.hitStop > 0) G.hitStop--; else step(dt); }  // 当たった瞬間は数コマ止める。S.pause は確認用
+  if (G.mode === 'over' && G.overT > 2.2 && ov.hidden) showResult();     // 毛づくろいを少し見せてから結果を出す
+  render();
+  requestAnimationFrame(frame);
+}
+function render() {
+  setCam(); drawWorld();
+  if (G.mode === 'over') drawGroom(); else drawCat();
+  drawFront(); drawRush(); drawFx(); drawHud();
+}
+// 1コマを描くのにかかる時間(ミリ秒)を測る。確認用
+function renderMs(n) { const t0 = performance.now(); for (let i = 0; i < n; i++) render(); return (performance.now() - t0) / n; }
+
+// ---- 操作の読み取り ----
+// 共通: 上へはじく=ジャンプ、下へはじく=すべり込み、画面の右側(左側)をすばやく2回たたく=その側の壁キック
+// 'drag': なぞった分だけ左右に動く。 'lane': 左右へはじくと1列動く(道は3列)。端の列でさらに外へはじくか、大きくはじくと壁キック
+const LANE3 = 60;
+function laneFlick(dir) {                  // 'lane' のときの、左右へのはじき
+  if (G.mode !== 'play') return;
+  const w = S.wk;
+  if (w) { if (w.ph === 'to' && w.side !== dir) { S.wk = null; S.rho = 0; } return; }      // 壁へ寄っている途中で反対へはじくと、やめる
+  if (S.jp && S.jp.land < 0) { wallward(dir); return; }                                  // 空中で横へはじく: その側の壁へ寄る
+  const cur = S.txRaw > 30 ? 1 : S.txRaw < -30 ? -1 : 0;
+  if (cur === dir) { if (jump()) wallward(dir); }                                        // 端の列でさらに外へはじく: 壁へ向かって跳ぶ
+  else S.txRaw = (cur + dir) * LANE3;
+}
+let lastX = 0, trail = [], gs = null;
+cv.addEventListener('pointerdown', e => {
+  gs = { x0: e.clientX, y0: e.clientY, t0: e.timeStamp, far: 0, lane: false, diag: false };
+  S.drag = ctrl === 'drag'; lastX = e.clientX; trail = [{ t: e.timeStamp, x: e.clientX, y: e.clientY }];
+  try { cv.setPointerCapture(e.pointerId); } catch (err) { /* つかめなくても遊べる */ }
+});
+cv.addEventListener('pointermove', e => {
+  if (!gs) return;
+  const r = cv.getBoundingClientRect(), dx0 = e.clientX - gs.x0, dy0 = e.clientY - gs.y0;
+  gs.far = Math.max(gs.far, Math.hypot(dx0, dy0));
+  if (ctrl === 'drag') S.txRaw = clamp(S.txRaw + (e.clientX - lastX) * (340 / r.width), -125, 125);      // 画面の幅の4割ほどなぞると、道の端から端まで動く
+  else if (!gs.lane && !gs.diag && Math.abs(dx0) > Math.max(22, r.width * 0.065)) {
+    if (Math.abs(dx0) > Math.abs(dy0) * 1.6) { gs.lane = true; laneFlick(Math.sign(dx0)); }                 // 横へはじいた
+    else if (dy0 < -Math.max(22, r.height * 0.035)) { gs.diag = true; jump(); wallward(Math.sign(dx0)); }   // ななめ上へはじいた: 壁へ向かって跳ぶ
+  }
+  lastX = e.clientX;
+  trail.push({ t: e.timeStamp, x: e.clientX, y: e.clientY });
+  while (trail.length > 1 && e.timeStamp - trail[0].t > 150) trail.shift();
+  const o = trail[0], dy = o.y - e.clientY, dx = Math.abs(e.clientX - o.x), th = Math.max(30, r.height * 0.05);     // 直前0.15秒の動き
+  if (!gs.diag && Math.abs(dy) > th && Math.abs(dy) > dx * (ctrl === 'drag' ? 0.7 : 1.3)) { if (dy > 0 ? jump() : slide()) trail = [{ t: e.timeStamp, x: e.clientX, y: e.clientY }]; }   // なぞって動くときは、ななめ上でもジャンプになる
+});
+function endDrag(e) {
+  if (gs && e && e.type === 'pointerup' && e.timeStamp - gs.t0 < 240 && gs.far < 14) {       // 短くたたいた
+    kickInput();                           // 画面のどこでも、たたくと「蹴る合図」になる(壁に触れる瞬間に合わせる)
+  }
+  S.drag = false; gs = null;
+}
+cv.addEventListener('pointerup', endDrag); cv.addEventListener('pointercancel', endDrag);
+const keys = { left: false, right: false };
+window.addEventListener('keydown', e => {
+  const dir = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
+  if (dir) { if (ctrl === 'lane') { if (!e.repeat) laneFlick(dir); } else if (dir < 0) keys.left = true; else keys.right = true; }
+  else if (e.key === ' ' || e.key === 'ArrowUp') { e.preventDefault(); if (!ov.hidden) goAction(); else if (!e.repeat) jump(); }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); if (!e.repeat) slide(); }
+  else if (e.key === 'Enter' && !ov.hidden) goAction();
+  else if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') { if (G.paused) resume(); else showPause(); }
+  S.keyDir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+});
+window.addEventListener('keyup', e => {
+  if (e.key === 'ArrowLeft') keys.left = false; else if (e.key === 'ArrowRight') keys.right = false;
+  S.keyDir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+});
+window.addEventListener('resize', resize);
+
+// ============ 自動テスト(画面を使わずに、遊びの仕組みを最初から最後まで動かして確かめる) ============
+function selfTest() {
+  const out = [];
+  G.testing = true;                        // テスト中は音ときらめきを出さない
+  const ctrl0 = ctrl; ctrl = 'drag';       // テストは「なぞって動く」を基本にする(終わったら元に戻す)
+  const sim = (sec, each) => { const n = Math.round(sec * 60); for (let i = 0; i < n; i++) { if (each) each(); step(1 / 60); } };
+  const fresh = () => { reset(7, { spawn: false, fixedV: 0.6 }); S.v = 0.6; S.g = gaitAt(0.6); };
+  const give = n => { for (let i = 0; i < n; i++) join({ kind: 'stray', x: 0, d: S.scroll, col: COATS[1] }); sim(1.2); G.gauge = 0; G.bonus = 0; };
+  const finite = () => [S.X, S.wy, S.rho, S.spin, S.v, S.phi, S.scroll, S.lead, S.lean, S.camX, G.gauge, G.bonus, ...S.fx, ...S.tail].concat(...G.herd.map(f => [f.wx, f.wyb, f.zoff, f.ox])).every(Number.isFinite);
+  const T = (name, fn) => { let pass = false, detail = ''; try { const r = fn(); pass = !!r[0]; detail = r[1]; } catch (err) { detail = '例外: ' + err.message; } out.push({ name, pass, detail }); };
+  const jumpAt = d => () => { const ez = d - S.scroll; if (ez < 115 && ez > 60 && !S.jp) jump(); };
+  const jump2At = d => () => { const ez = d - S.scroll; if (ez < 150 && ez > 60 && !S.jp) jump(); else if (S.jp && S.jp.air && !S.jp.dj && S.wy > 34) jump(); };
+  const slideAt = d => () => { const ez = d - S.scroll; if (ez < 110 && ez > 60) slide(); };
+
+  T('街の猫のそばを通ると仲間になる', () => { fresh(); stray(0, 600); sim(4); return [count() === 1 && G.herd.length === 1, '仲間 ' + count()]; });
+  T('離れた所を通ると仲間にならない', () => { fresh(); stray(70, 600); sim(4); return [count() === 0, '仲間 ' + count()]; });
+  T('箱を横によけると当たらない', () => { fresh(); box(0, 900, false); S.txRaw = 60; sim(5); return [G.mode === 'play' && G.hits === 0, G.mode + '、当たった回数 ' + G.hits]; });
+  T('仲間がいるときに当たると3匹離れて続く', () => { fresh(); give(5); box(0, S.scroll + 900, false); sim(5); return [G.mode === 'play' && count() === 2 && G.hits === 1, G.mode + '、仲間 ' + count()]; });
+  T('1匹だけのときに当たると終わる', () => { fresh(); box(0, 700, false); sim(8); return [G.mode === 'over', G.mode]; });
+  T('ジャンプで柵を越える', () => { fresh(); barrier(1000); sim(6, jumpAt(1000)); return [G.mode === 'play' && G.hits === 0, G.mode]; });
+  T('ジャンプしないと柵に当たる', () => { fresh(); barrier(1000); sim(8); return [G.mode === 'over', G.mode]; });
+  T('ジャンプで低い箱を越える', () => { fresh(); box(0, 1000, false); sim(6, jumpAt(1000)); return [G.mode === 'play' && G.hits === 0, G.mode]; });
+  T('高く積んだ箱は、ふつうのジャンプでは当たる', () => { fresh(); box(0, 1000, true); sim(8, jumpAt(1000)); return [G.mode === 'over', G.mode]; });
+  T('空中でもう一度跳ぶと回転して、高く積んだ箱を越える', () => { fresh(); box(0, 1000, true); sim(6, jump2At(1000)); return [G.mode === 'play' && G.tricks === 1 && G.bonus >= 100, G.mode + '、回転 ' + G.tricks + '回、ボーナス ' + G.bonus]; });
+  T('すべり込みで幕をくぐる', () => { fresh(); tarp(1000); sim(6, slideAt(1000)); return [G.mode === 'play' && G.hits === 0 && G.bonus >= 30, G.mode + '、ボーナス ' + G.bonus]; });
+  T('すべり込まないと幕に当たる', () => { fresh(); tarp(1000); sim(8); return [G.mode === 'over', G.mode]; });
+  T('ジャンプでは幕を越えられない', () => { fresh(); tarp(1000); sim(8, jumpAt(1000)); return [G.mode === 'over', G.mode]; });
+  // 壁キックの操作をまねる部品: go = 壁へ跳び始める条件、kickOn = 蹴る合図を出す条件
+  const wallPlay = (go, kickOn) => () => { if (!S.jp && !S.wk && go()) { jump(); S.keyDir = 1; } if (S.wk) S.keyDir = 0; if (S.wk && kickOn(S.wk)) jump(); };
+  const once = () => { let done = false; return () => { if (done || S.scroll < 300) return false; done = true; return true; }; };
+  const ev = (type, fx, fy) => { const r = cv.getBoundingClientRect(); cv.dispatchEvent(new PointerEvent(type, { clientX: r.left + r.width * fx, clientY: r.top + r.height * fy, pointerId: 7, bubbles: true })); };
+  T('地面にいるときは、押し続けても壁へ寄れない', () => { fresh(); S.keyDir = 1; let far = 0, wk = false; sim(3, () => { far = Math.max(far, S.X); wk = wk || !!S.wk; }); S.keyDir = 0; return [far <= 70.5 && !wk && G.kicks === 0, 'いちばん右 ' + Math.round(far) + 'cm']; });
+  T('ジャンプして壁へ寄り、触れている間に合図を出すと蹴る', () => { fresh(); sim(5, wallPlay(once(), w => w.ph === 'cling' && w.n === 0 && w.t > 0.08)); return [G.mode === 'play' && G.kicks === 1 && G.justs === 0 && S.wk === null && G.bonus >= 40, '壁キック ' + G.kicks + '回、ぴったり ' + G.justs + '回、ボーナス ' + G.bonus]; });
+  T('触れた瞬間に合図を出すと「ぴったり」になる', () => { fresh(); sim(5, wallPlay(once(), w => w.ph === 'cling' && w.n === 0)); return [G.kicks === 1 && G.justs === 1 && G.bonus >= 70, '壁キック ' + G.kicks + '回、ぴったり ' + G.justs + '回、ボーナス ' + G.bonus]; });
+  T('触れる少し前に合図を出しても蹴る(早めの合図を受け付ける)', () => { fresh(); let sent = false; sim(5, wallPlay(once(), w => { if (sent || w.ph !== 'to' || WK.XC - S.X > 40) return false; sent = true; return true; })); return [sent && G.kicks === 1 && S.wk === null, '壁キック ' + G.kicks + '回']; });
+  T('合図が早すぎると蹴らない', () => { fresh(); let sent = false; sim(5, wallPlay(once(), w => { if (sent || w.ph !== 'to' || WK.XC - S.X > 110 || WK.XC - S.X < 90) return false; sent = true; return true; })); return [sent && G.kicks === 0 && G.clings === 1 && G.mode === 'play', '壁キック ' + G.kicks + '回']; });
+  T('合図を出さないと、滑り降りて走り続ける(損はしない)', () => { fresh(); give(3); let low = 1e9, touched = false; sim(5, wallPlay(once(), () => false)); return [G.mode === 'play' && G.kicks === 0 && G.clings === 1 && count() === 3 && G.hits === 0 && S.wk === null && Math.abs(S.X) <= 70.5, '壁に触れた ' + G.clings + '回、仲間 ' + count() + '、着地した位置 ' + Math.round(S.X) + 'cm']; });
+  T('反対の壁でも合わせると、続けて蹴れて高くなる', () => { fresh(); let h1 = 0, h2 = 0; sim(6, wallPlay(once(), w => { if (w.ph !== 'cling' || w.n >= 2) return false; if (w.n === 0) h1 = S.wy; else h2 = S.wy; return true; })); return [G.mode === 'play' && G.kicks === 2 && G.kickMax === 2 && h2 > h1 + 15 && S.wk === null, '壁キック ' + G.kicks + '回、1回目の高さ ' + Math.round(h1) + 'cm、2回目 ' + Math.round(h2) + 'cm']; });
+  T('蹴って跳んでいる間(壁から遠いとき)に、回転できる', () => { fresh(); let spun = false; sim(6, wallPlay(once(), w => { if (w.ph === 'cling' && w.n === 0) return true; if (w.ph === 'fly' && !spun && w.t > 0.12 && w.t < 0.2) { spun = true; return true; } return false; })); return [G.kicks === 1 && G.tricks === 1 && S.spin === 0 && S.wk === null, '壁キック ' + G.kicks + '回、回転 ' + G.tricks + '回']; });
+  T('壁キックで柵を越え、壁の猫が仲間になる', () => { fresh(); barrier(700); wallcat(1, 700); let go = false; sim(6, wallPlay(() => { if (go || 700 - S.scroll > 260) return false; go = true; return true; }, w => w.ph === 'cling' && w.n === 0)); return [G.mode === 'play' && G.kicks === 1 && count() === 1 && G.hits === 0, G.mode + '、仲間 ' + count() + '、壁キック ' + G.kicks + '回']; });
+  T('自転車のある側の壁へ寄ると当たる', () => { fresh(); bike(1, 700); let go = false; sim(7, wallPlay(() => { if (go || 700 - S.scroll > 200) return false; go = true; return true; }, () => false)); return [G.mode === 'over', G.mode]; });
+  T('画面をたたくと、蹴る合図として読み取られる', () => { fresh(); sim(0.5); const a = S.kb; ev('pointerdown', 0.5, 0.6); ev('pointerup', 0.5, 0.6); return [a === 0 && S.kb > 0, '合図の受け付け残り ' + S.kb.toFixed(2) + '秒']; });
+  T('なぞって動く: ななめ上へなぞると、ジャンプして壁へ寄る', () => {
+    const keep = ctrl; ctrl = 'drag'; fresh(); sim(0.5); ev('pointerdown', 0.5, 0.6); ev('pointermove', 0.78, 0.44); const jumped = !!S.jp, tx = Math.round(S.txRaw); sim(0.12); const to = S.wk && S.wk.ph === 'to' && S.wk.side === 1; ev('pointerup', 0.78, 0.44); ctrl = keep;
+    return [jumped && tx > 88 && to, 'ジャンプした ' + jumped + '、行き先 ' + tx + 'cm、壁へ寄り始めた ' + !!to];
+  });
+  T('なぞって動く: なぞった分だけ動く', () => { const keep = ctrl; ctrl = 'drag'; fresh(); sim(0.5); ev('pointerdown', 0.5, 0.6); ev('pointermove', 0.6, 0.6); const tx = Math.round(S.txRaw); ev('pointerup', 0.6, 0.6); sim(1); ctrl = keep; return [tx === 34 && !S.jp && !S.wk, '幅の1割なぞると ' + tx + 'cm']; });
+  T('はじいて動く: 1回で1列動き、端の列で外へはじくと壁へ向かって跳ぶ', () => {
+    const keep = ctrl; ctrl = 'lane'; fresh(); sim(0.5); laneFlick(1); sim(1); const x1 = Math.round(S.X), plain = !S.jp && !S.wk; laneFlick(1); const went = !!S.jp && !!S.wk; let kicked = false; sim(4, () => { if (S.wk && S.wk.ph === 'cling' && !kicked) { kicked = true; kickInput(); } }); ctrl = keep;
+    return [x1 === 60 && plain && went && G.kicks === 1, '1回目の位置 ' + x1 + 'cm、2回目で壁へ跳んだ ' + went + '、壁キック ' + G.kicks + '回'];
+  });
+  T('はじいて動く: ななめ上へはじくと、中央からでも壁へ向かって跳ぶ', () => {
+    const keep = ctrl; ctrl = 'lane'; fresh(); sim(0.5); ev('pointerdown', 0.5, 0.6); ev('pointermove', 0.62, 0.52); const ok = !!S.jp && S.wk && S.wk.side === 1; ev('pointerup', 0.62, 0.52); let kicked = false; sim(4, () => { if (S.wk && S.wk.ph === 'cling' && !kicked) { kicked = true; kickInput(); } }); ctrl = keep;
+    return [ok && G.kicks === 1 && G.mode === 'play', '壁へ跳んだ ' + !!ok + '、壁キック ' + G.kicks + '回'];
+  });
+  T('仲間も先頭と同じ所でジャンプして柵を越える', () => { fresh(); give(6); const d = S.scroll + 1000; barrier(d); sim(6, jumpAt(d)); return [G.mode === 'play' && count() === 6, '仲間 ' + count()]; });
+  T('横に広がった仲間だけが箱に当たって離れる', () => { fresh(); give(6); box(45, S.scroll + 900, false); sim(5); return [G.mode === 'play' && G.hits === 0 && count() < 6 && count() >= 3, '仲間 ' + count()]; });
+  T('すれすれでよけるとギリギリになり、猫が振り向く', () => { fresh(); box(0, 900, false); S.txRaw = 40; let looked = false, slowed = false; sim(5, () => { looked = looked || S.look > 0.5; slowed = slowed || G.slowT > 0; }); return [G.near === 1 && looked && slowed && G.bonus === 50 && G.gauge > 0, 'ギリギリ ' + G.near + '回、振り向いた ' + looked + '、ボーナス ' + G.bonus]; });
+  T('余裕をもってよけるとギリギリにならない', () => { fresh(); box(0, 900, false); S.txRaw = 70; sim(5); return [G.near === 0 && G.bonus === 0, 'ギリギリ ' + G.near + '回']; });
+  T('にぼしを続けて取ると、点が増えていく', () => { fresh(); fishLine(0, 600, 5); let top = 0; sim(5.5, () => { top = Math.max(top, G.combo); }); return [G.bonus === 12 + 14 + 16 + 18 + 20 && top === 5 && G.combo === 0, 'ボーナス ' + G.bonus + '、れんぞく最大 ' + top]; });
+  T('またたびを取ると、まっしぐらになって箱を吹き飛ばす', () => { fresh(); item('matatabi', 0, 500, 20); box(0, 1100, true); barrier(1700); let fev = false; sim(5, () => { fev = fev || G.fever > 0; }); return [fev && G.mode === 'play' && G.hits === 0 && G.bonus >= 120, G.mode + '、ボーナス ' + G.bonus]; });
+  T('まっしぐらは時間がたつと終わる', () => { fresh(); item('matatabi', 0, 500, 20); sim(11); return [G.fever === 0 && S.boost === 1 && G.gauge === 0, 'まっしぐら残り ' + G.fever]; });
+  T('ゲージがいっぱいになると、まっしぐらになる', () => { fresh(); G.gauge = 95; stray(0, 600); sim(3); return [G.fever > 0, 'まっしぐら残り ' + G.fever.toFixed(1) + '秒']; });
+  T('鈴を持っていると、1回だけ当たっても平気', () => { fresh(); item('bell', 0, 500, 18); box(0, 1000, false); box(0, 1900, false); let had = false; sim(4.2, () => { had = had || G.shield; }); const mid = G.mode; sim(5); return [had && mid === 'play' && G.mode === 'over', '1回目 ' + mid + '、2回目 ' + G.mode]; });
+  T('一時停止の間は進まない', () => { fresh(); sim(1); G.paused = true; const a = S.scroll, t = G.time; sim(2); const stopped = S.scroll === a && G.time === t; G.paused = false; sim(1); return [stopped && S.scroll > a, '止まった ' + stopped]; });
+  T('仲間の数と、ボーナスで得点が決まる', () => { fresh(); give(5); G.bonus = 40; const ok = Math.abs(mult() - 1.5) < 1e-9 && score() === Math.round(Math.floor(S.scroll / 100) * 1.5) + 5 + 40; return [ok, '倍率 ' + mult().toFixed(1) + '、得点 ' + score()]; });
+  T('終わると結果が出て、もう一度始められる', () => { fresh(); box(0, 700, false); sim(8); const a = G.mode; start(); sim(1); return [a === 'over' && G.mode === 'play' && S.scroll < 500, a + ' → ' + G.mode]; });
+  for (const seed of [1, 2, 3]) T('でたらめな操作で90秒遊んでも壊れない(並び' + seed + ')', () => {
+    reset(seed); const r = mulberry(seed * 77 + 5); let runs = 1, ok = true, far = 0, most = 0, best = 0, fev = 0;
+    for (let i = 0; i < 90 * 60; i++) {
+      if (i % 24 === 0) S.keyDir = Math.floor(r() * 3) - 1;
+      if (r() < 0.025) jump(); if (r() < 0.008) slide(); if (r() < 0.02) kickInput();
+      const was = G.fever > 0; step(1 / 60); if (!was && G.fever > 0) fev++;
+      ok = ok && finite(); far = Math.max(far, S.scroll); most = Math.max(most, count()); best = Math.max(best, score());
+      if (G.mode === 'over') { reset(seed + runs); runs++; }
+    }
+    return [ok, '遊んだ回数 ' + runs + '、最長 ' + Math.floor(far / 100) + 'm、仲間の最大 ' + most + '、最高得点 ' + best + '、まっしぐら ' + fev + '回'];
+  });
+  S.keyDir = 0; S.drag = false; gs = null; ctrl = ctrl0; G.testing = false; showTitle();
+  return out;
+}
+
+window.gameProto = { G, S, AU, WK, reset, step, start, jump, slide, wallward, kickInput, laneFlick, selfTest, renderMs, showTitle, showPause, resume, stray, wallcat, box, bike, barrier, tarp, item, fishLine, join, count, mult, score, slotOf };
+window.catProto = { S, pose, gaitAt, selfCheck, smoothCheck, update };   // 猫の動きの確認用
+showTitle(); resize(); requestAnimationFrame(frame);
+</script>
+<script>
+// 一度開けば、ネットがなくても動くようにする(対応していないブラウザでは何もしない)
+if ('serviceWorker' in navigator) window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
+</script>
+</body>
+</html>
