@@ -1071,12 +1071,18 @@ const MAXH = 18;                          // 画面に描く仲間の上限(こ�
 const LANES = [-60, 0, 60];               // 道は3列。物も猫も、この3つの位置だけに置く
 const HERD_MAX = 9, BUF = 0.15;           // 仲間の上限、先行受付の長さ(秒)
 const WAVE_FIRST = 35, WAVE_ROWS = 6;     // きゅうりの大群: 最初に来るまでの秒数、列の数
+// むずかしさ: t0 秒目から上がり始め、span 秒かけて最大になる。
+// gap: 物の間隔をつめる割合、swap: 猫やにぼしだけの並びを障害物に置きかえる割合、gauge: まっしぐらのゲージがたまりにくくなる割合
+// cat: 障害物のそばに置く街の猫を減らす割合、loss: 当たったときに離れる仲間を増やす割合(半分 → 最大で85%)
+// 数字は、下手・ふつう・上手の自動操作で測って決めた(logs/案1見本_確認結果.md の「難しさを直した」)
+const HARD = { t0: 20, span: 90, gap: 0.4, swap: 0.75, gauge: 0.75, cat: 0.9, loss: 0.35 };
+const hardAt = t => clamp((t - HARD.t0) / HARD.span, 0, 1);
 const PARTY_MAX = 24;                     // 猫の集会の間だけ、仲間はここまで増える
 const LASER_LEAD = 230;                   // 赤い点は、先頭の猫のこれだけ先(cm)の地面を動く
 // 夜の度合い(0〜1)。75秒目から40秒間が夜で、その後は2分ごとにくり返す
 const nightAt = t => { if (t < 75) return 0; const u = (t - 75) % 120; return clamp(Math.min(u / 5, (40 - u) / 5), 0, 1); };
 const WALL_MAX = 3, WALL_START = 1;       // 壁キックの回数: ためられる上限、始まったときの数(またたびで2つ増える)
-const BUILD = '507ef2', VER = BUILD.indexOf('%%') === 0 ? '手元' : BUILD;      // 公開用に作るとき、版の番号に置きかわる(「変わった?」を題名の画面で確かめられるように)
+const BUILD = 'd57c66', VER = BUILD.indexOf('%%') === 0 ? '手元' : BUILD;      // 公開用に作るとき、版の番号に置きかわる(「変わった?」を題名の画面で確かめられるように)
 const REC_KEY = 'nekoRecords';            // 記録(上位5回)。このスマホの中だけに残る
 const loadRecs = () => { try { const a = JSON.parse(localStorage.getItem(REC_KEY) || '[]'); return Array.isArray(a) ? a.filter(r => r && Number.isFinite(r.s)).slice(0, 5) : []; } catch (err) { return []; } };
 function addRec(r) {                       // 記録を足して、上位5回だけ残す。戻り値は今回の順位(0が1位。入らなければ-1)
@@ -1180,10 +1186,10 @@ function burst(p, n, col, sp) {            // きらめきを散らす
   if (G.parts.length > 260) G.parts.splice(0, G.parts.length - 260);
 }
 function reward(pts, txt, p, col, size) {  // ボーナス点が入る(まっしぐら中は2倍)
-  G.bonus += pts * (G.fever > 0 ? 2 : 1); G.pop = 1;
+  G.bonus += Math.round(pts * (G.fever > 0 ? 2 : 1) * mult()); G.pop = 1;      // 仲間が多いほど、入る点が増える(1匹につき1割)
   if (txt) addFx(txt, p, col || '#fff2a8', size);
 }
-function addGauge(n) { if (G.fever > 0) return; G.gauge = Math.min(100, G.gauge + n * 0.45); if (G.gauge >= 100) startFever(); }
+function addGauge(n) { if (G.fever > 0) return; G.gauge = Math.min(100, G.gauge + n * 0.45 * (1 - HARD.gauge * hardAt(G.time))); if (G.gauge >= 100) startFever(); }
 function lookBack(side, dur) { S.lookSide = side; S.lookT = Math.max(S.lookT, dur); }       // こちらを振り向く
 function startFever() {                    // まっしぐら: しばらくの間、何に当たっても止まらず、加速して、近くの猫とにぼしを引き寄せる
   G.fever = FEVER_T; G.gauge = 100; G.slowT = 0.4; G.flash = 1; sfx('fever');
@@ -1304,10 +1310,10 @@ function updateGather(dt) {
   G.partyGrace = Math.max(0, G.partyGrace - dt);
   const z = G.gather; if (!z) return;
   if (!z.ann && z.d0 - S.scroll < S.g.V * S.boost * 1.3) { z.ann = true; addFx('猫の集会だ!', null, '#ffe58a', 1.7); sfx('fever'); }
-  if (!z.on && S.scroll > z.d0 - 250) { z.on = true; G.party = z; G.flash = Math.max(G.flash, 0.4); }
+  if (!z.on && S.scroll > z.d0 - 250) { z.on = true; z.k0 = count(); G.party = z; G.flash = Math.max(G.flash, 0.4); }
   if (z.on && S.scroll > z.d1) {         // 集会が終わる: 9匹をこえた分は、離れていく
     G.party = null; G.gather = null; G.partied++; G.partyGrace = 1.2; G.inv = Math.max(G.inv, 1.0);
-    const extra = count() - HERD_MAX;
+    const extra = count() - Math.min(HERD_MAX, z.k0 + 3);      // 残るのは、入る前の数+3匹まで(9匹まで)
     if (extra > 0) { lose(extra); addFx('またね!', null, '#ffe58a', 1.5); sfx('meow', 3); }
   }
 }
@@ -1327,22 +1333,24 @@ function spawn() {
       const kind = ['wave', 'gather', 'laser', 'rain'][G.evN++ % 4], z = kind === 'wave' ? spawnWave(d + 300) : kind === 'gather' ? spawnGather(d + 300) : kind === 'laser' ? spawnLaser(d + 300) : spawnRain(d + 300);
       G.nextWave = G.time + 24 + r() * 8; G.nextD = kind === 'gather' ? z.d0 + 1200 : z.d1 + 700; continue;
     }
-    const pick = n < first.length ? first[n] : (n % 14 === 13 ? 8 : rest[Math.floor(r() * rest.length)]);
+    const lv = hardAt(G.time), cat = (x, dd) => { if (r() >= HARD.cat * lv) stray(x, dd); };
+    let pick = n < first.length ? first[n] : (n % 14 === 13 ? 8 : rest[Math.floor(r() * rest.length)]);
+    if (n >= first.length && (pick === 0 || pick === 9 || pick === 10) && r() < HARD.swap * lv) pick = [4, 5, 2, 6][Math.floor(r() * 4)];      // 進むほど、猫やにぼしだけの並びが減って、障害物が増える
     if (pick === 0) { const k = 1 + Math.floor(r() * 2), x = n < first.length ? side() * 60 : lane(); /* 最初のうちは、街の猫は必ずとなりの列にいる(動かないと仲間にならない) */ for (let i = 0; i < k; i++) stray(x, d + i * 110); if (n < first.length) fishLine(x, d - 330, 5); else fishLine(other(x), d, 5); }   // 最初のうちは、にぼしをたどると猫に会える
-    else if (pick === 1) { const x = n < first.length ? 0 : lane(), tall = n >= first.length && r() < 0.35, o = other(x); box(x, d, tall); fishLine(o, d - 160, 4); if (r() < 0.7) stray(o, d + 160); }
-    else if (pick === 2) { const s = side(); bike(s, d); box(0, d - 14, false); fishLine(-s * 60, d - 260, 5); stray(-s * 60, d + 120); }          // 2列ふさがる。残りの1列へ
-    else if (pick === 3) { barrier(d); fishArc(lane(), d + 4, 50); stray(lane(), d + 420); }
+    else if (pick === 1) { const x = n < first.length ? 0 : lane(), tall = n >= first.length && r() < 0.35, o = other(x); box(x, d, tall); fishLine(o, d - 160, 4); if (r() < 0.7) cat(o, d + 160); }
+    else if (pick === 2) { const s = side(); bike(s, d); box(0, d - 14, false); fishLine(-s * 60, d - 260, 5); cat(-s * 60, d + 120); }          // 2列ふさがる。残りの1列へ
+    else if (pick === 3) { barrier(d); fishArc(lane(), d + 4, 50); cat(lane(), d + 420); }
     else if (pick === 4) { const open = li(); for (let i = 0; i < 3; i++) if (i !== open) box(LANES[i], d, r() < 0.5); fishLine(LANES[open], d - 200, 5); }   // 2列に箱。残りの1列へ
     else if (pick === 5) { const a = li(), b = (a + 1 + Math.floor(r() * 2)) % 3; box(LANES[a], d, false); box(LANES[b], d + 460, false); fishLine(LANES[3 - a - b], d - 100, 8, 80); }
     else if (pick === 6) { const x = lane(); box(x, d, true); box(other(x), d + 30, false); }
-    else if (pick === 7) { tarp(d); fishLine(lane(), d - 120, 6, 48); stray(lane(), d + 300); }
-    else if (pick === 8) { item('matatabi', lane(), d + 100, 20); fishLine(0, d + 300, 8, 70); stray(-60, d + 420); stray(60, d + 560); }
+    else if (pick === 7) { tarp(d); fishLine(lane(), d - 120, 6, 48); cat(lane(), d + 300); }
+    else if (pick === 8) { item('matatabi', lane(), d + 100, 20); fishLine(0, d + 300, 8, 70); cat(-60, d + 420); cat(60, d + 560); }
     else if (pick === 9) { item(r() < 0.5 ? 'bell' : 'fish', lane(), d, 18); for (let i = 0; i < 9; i++) item('fish', LANES[(i / 3 | 0) % 3], d + 120 + i * 62); }
     else if (pick === 13) { const x = lane(); item('cho', x, d, 62); item('cho', x, d + 460, 62); fishLine(other(x), d, 4); }        /* ちょうちょ。ジャンプで飛びつく */
     else if (pick === 12) { const x = lane(); fishLine(x, d, 3, 70); item('kyuri', x, d + 250, 6); fishLine(x, d + 340, 3, 70); }        /* にぼしの道の途中に、きゅうり(拾うとダメ)。となりの列へよけるか、跳びこえる */
     else if (pick === 11) { const sd = side(); wallcat(sd, d); wallcat(sd, d + 160); fishLine(-sd * 60, d + 500, 5, 70); }        /* 壁の棚の猫。その壁を蹴ると仲間になる */
     else { const lr = r() < 0.5 ? 0 : 2; for (let i = 0; i < 12; i++) item('fish', LANES[[1, lr, 1][i / 4 | 0]], d + i * 80); }        // にぼしの道
-    G.nextD += Math.max(820, S.g.V * 0.85) + r() * 260;
+    G.nextD += (Math.max(820, S.g.V * 0.85) + r() * 260) * (1 - HARD.gap * lv);      // 進むほど、物の間隔がつまる
   }
   if (G.ents.length && G.ents[0].d < S.scroll - 500) G.ents = G.ents.filter(e => e.d > S.scroll - 500);   // 通り過ぎた物を消す
 }
@@ -1464,7 +1472,7 @@ function collide(dt) {
     else if (G.inv <= 0) {                 // 先頭の猫が当たった
       e.hit = true; G.hitStop = 3; G.shake = 0.18; G.combo = 0; G.nearRow = 0;
       if (G.shield) { G.shield = false; G.inv = 0.9; addFx('鈴が守った!', V3(S.X, 44, 20), '#ffd24a', 1.2); sfx('bell'); burst(V3(S.X, 24, 15), 14, [255, 214, 90]); }
-      else if (count() > 0) { const n = Math.ceil(count() / 2); lose(n); G.inv = 1.0; S.v *= 0.72; G.hits++; addFx('仲間 -' + n, null, '#ff8a7a', 1.3); sfx('hit'); lookBack(S.camX >= S.X ? 1 : -1, 1.3); }   // 何事もなかった顔でこちらを見る
+      else if (count() > 0) { const n = Math.ceil(count() * (0.5 + HARD.loss * hardAt(G.time))); lose(n); G.inv = 1.0; S.v *= 0.72; G.hits++; addFx('仲間 -' + n, null, '#ff8a7a', 1.3); sfx('hit'); lookBack(S.camX >= S.X ? 1 : -1, 1.3); }   // 何事もなかった顔でこちらを見る
       else { G.mode = 'ending'; react('over'); sfx('hit'); sfx('over'); }           // 先頭の1匹だけのときに当たると終了
     }
   }
@@ -1834,7 +1842,7 @@ function bindCtl(refresh) {
   });
 }
 function howTo() {
-  return '<ul><li><b>左右へはじく</b>: となりの列へ(道は3列)</li><li><b>上へはじく</b>: ジャンプ(空中でもう一度で回転)</li><li><b>下へはじく</b>: すべり込み(青い幕をくぐる)</li><li><b>左側か右側を、すばやく2回たたく</b>: 壁キック。危ないときの緊急回避用。使えるのは左上の丸の数だけで、またたびを取ると2つ増える</li><li>街の猫と同じ列を通ると仲間になる(9匹まで)。ぶつかると半分が離れ、仲間がいないときにぶつかると終わり</li><li><b>きゅうり</b>(むらさきに光る)は拾わない。こっちを見る顔が出て、前が見えなくなる</li></ul>';
+  return '<ul><li><b>左右へはじく</b>: となりの列へ(道は3列)</li><li><b>上へはじく</b>: ジャンプ(空中でもう一度で回転)</li><li><b>下へはじく</b>: すべり込み(青い幕をくぐる)</li><li><b>左側か右側を、すばやく2回たたく</b>: 壁キック。危ないときの緊急回避用。使えるのは左上の丸の数だけで、またたびを取ると2つ増える</li><li>街の猫と同じ列を通ると仲間になる(9匹まで)。仲間が多いほど、入る点が増える。ぶつかると半分以上が離れ、仲間がいないときにぶつかると終わり。進むほど、むずかしくなる</li><li><b>きゅうり</b>(むらさきに光る)は拾わない。こっちを見る顔が出て、前が見えなくなる</li></ul>';
 }
 function titleBody() {
   ovBody.innerHTML = howTo() + '<p class="small" style="margin:0 0 12px">パソコン: ←→で列を移る、↑かスペースでジャンプ、↓ですべり込み、AとDで左右の壁キック、Pで一時停止</p>' + (loadRecs().length ? '<p class="lbl">これまでの記録(このスマホの中だけ)</p>' + recRows(loadRecs(), -1) : '') + '<p class="small" style="margin:8px 0 12px">版 ' + VER + '</p>';
@@ -1972,6 +1980,9 @@ function makePilot(gp, opt) {
   return function (dt) {
     const g = gp.G, s = gp.S;
     if (g.mode !== 'play' || g.paused) return;
+    // 下手・ふつうの役: opt.miss の割合で障害物を見落とし、opt.every コマに1回しか動けない(反応が遅い)
+    if (opt.miss) for (const e of g.ents) if (e.h !== undefined && !e.mtag) { e.mtag = 1; if (rnd() < opt.miss) e.pilotSkip = true; }
+    if (opt.every) { st.i = (st.i || 0) + 1; if (st.i % opt.every) return; dt *= opt.every; }
     const V = Math.max(300, s.g.V * (s.boost || 1)), cur = s.txRaw > 30 ? 1 : s.txRaw < -30 ? -1 : 0;
     const tta = e => (e.d - s.scroll - 36) / V;                       // 鼻先が物に届くまでの秒数
     const inLane = (e, L) => L * 60 + 8 > e.x0 && L * 60 - 8 < e.x1;
@@ -2086,7 +2097,7 @@ function selfTest() {
   // --- 仲間と、当たり ---
   T('街の猫と同じ列を通ると仲間になる', () => { fresh(); stray(0, 600); sim(4); return [count() === 1 && G.herd.length === 1, '仲間 ' + count()]; });
   T('となりの列を通ると仲間にならない', () => { fresh(); stray(60, 600); sim(4); return [count() === 0, '仲間 ' + count()]; });
-  T('仲間は9匹まで。それ以上は点になる', () => { fresh(); for (let i = 0; i < 12; i++) join({ kind: 'stray', x: 0, d: S.scroll, col: COATS[1] }); return [count() === 9 && G.joined === 9 && G.bonus === 9 * 20 + 3 * 40, '仲間 ' + count() + '、ボーナス ' + G.bonus]; });
+  T('仲間は9匹まで。それ以上は点になる', () => { fresh(); for (let i = 0; i < 12; i++) join({ kind: 'stray', x: 0, d: S.scroll, col: COATS[1] }); return [count() === 9 && G.joined === 9 && G.bonus === 480, '仲間 ' + count() + '、ボーナス ' + G.bonus + '(仲間が増えるほど、1回に入る点が増える: 20、22、24…36、その後は76×3)']; });
   T('箱を横によけると当たらない', () => { fresh(); box(0, 900, false); laneFlick(1); sim(5); return [G.mode === 'play' && G.hits === 0, G.mode + '、当たった回数 ' + G.hits]; });
   T('当たる0.1秒前にはじいても、よけられて「ギリギリ」になる', () => { fresh(); box(0, 900, false); let done = false; sim(5, () => { if (!done && (900 - S.scroll - 36) / S.g.V < 0.1) { done = true; laneFlick(-1); } }); return [done && G.mode === 'play' && G.hits === 0 && G.near === 1, G.mode + '、ギリギリ ' + G.near + '回']; });
   T('仲間がいるときに当たると、半分が離れて続く', () => { fresh(); give(6); box(0, S.scroll + 900, false); sim(5); return [G.mode === 'play' && count() === 3 && G.hits === 1, G.mode + '、仲間 ' + count()]; });
@@ -2137,10 +2148,10 @@ function selfTest() {
   T('うまい自動操作は、10回のうち8回以上、赤い点をつかまえる', () => { let n = 0; for (let sd = 1; sd <= 10; sd++) { reset(sd * 5, { spawn: false, fixedV: 0.9 }); S.v = 0.9; S.g = gaitAt(0.9); const z = spawnLaser(S.scroll + 1500), p = makePilot(SELF, { seed: sd }); for (let i = 0; i < 60 * 14 && !z.done; i++) { p(1 / 60); step(1 / 60); } if (G.caught === 1) n++; } return [n >= 8, 'つかまえた ' + n + '/10回']; });
 
   // --- 猫の集会 ---
-  T('猫の集会に入ると、仲間が9匹をこえて増え、箱を蹴散らして進む。終わると9匹にもどる', () => { fresh(); give(3); const z = spawnGather(S.scroll + 900); box(0, z.d0 + 1500, false); box(0, z.d0 + 2300, true); barrier(z.d0 + 2900); let most = 0, ann = false, on = false; sim(22, () => { most = Math.max(most, count()); ann = ann || z.ann; on = on || !!G.party; }); return [ann && on && most === 18 && G.hits === 0 && G.mode === 'play' && G.party === null && G.partied === 1 && count() === 9, 'いちばん多いとき ' + most + '匹、当たった回数 ' + G.hits + '、終わった後 ' + count() + '匹']; });
+  T('猫の集会に入ると、仲間が9匹をこえて増え、箱を蹴散らして進む。終わると、入る前の数+3匹にもどる', () => { fresh(); give(3); const z = spawnGather(S.scroll + 900); box(0, z.d0 + 1500, false); box(0, z.d0 + 2300, true); barrier(z.d0 + 2900); let most = 0, ann = false, on = false; sim(22, () => { most = Math.max(most, count()); ann = ann || z.ann; on = on || !!G.party; }); return [ann && on && most === 18 && G.hits === 0 && G.mode === 'play' && G.party === null && G.partied === 1 && count() === 6, '入る前 3匹、いちばん多いとき ' + most + '匹、当たった回数 ' + G.hits + '、終わった後 ' + count() + '匹']; });
   T('猫の集会の間は、道いっぱいに広がって並ぶ(真ん中は空けて、先頭の猫が見える)', () => { fresh(); G.party = {}; const xs = []; for (let i = 0; i < 18; i++) xs.push(slotOf(i).x); const zs = Math.max(...Array.from({ length: 18 }, (_, i) => slotOf(i).z)); G.party = null; return [xs.every(x => Math.abs(x) <= 75 && Math.abs(x) >= 20) && new Set(xs).size === 6 && zs <= 90, '横の位置は6通り、いちばん後ろは ' + zs + 'cm']; });
   T('猫の集会の外では、仲間は9匹までのまま', () => { fresh(); for (let i = 0; i < 14; i++) join({ kind: 'stray', x: 0, d: S.scroll, col: COATS[1] }); return [count() === 9, '仲間 ' + count()]; });
-  T('猫の集会が終わった直後は、広がった仲間が物に当たっても離れない(並び直す間)', () => { fresh(); give(3); const z = spawnGather(S.scroll + 900); box(60, z.d1 + 150, true); box(-60, z.d1 + 150, true); sim(22); return [G.party === null && count() === 9 && G.mode === 'play', '終わった後 ' + count() + '匹']; });
+  T('猫の集会が終わった直後は、広がった仲間が物に当たっても離れない(並び直す間)', () => { fresh(); give(3); const z = spawnGather(S.scroll + 900); box(60, z.d1 + 150, true); box(-60, z.d1 + 150, true); sim(22); return [G.party === null && count() === 6 && G.mode === 'play', '終わった後 ' + count() + '匹']; });
 
   // --- そのほか ---
   T('一時停止の間は進まない', () => { fresh(); sim(1); G.paused = true; const a = S.scroll, t = G.time; sim(2); const stopped = S.scroll === a && G.time === t; G.paused = false; sim(1); return [stopped && S.scroll > a, '止まった ' + stopped]; });
@@ -2166,6 +2177,13 @@ function selfTest() {
     for (let sd = 1; sd <= 10; sd++) { reset(sd * 13); const p = makePilot(SELF, { seed: sd }); let t = 0; while (t < 60 && G.mode === 'play') { p(1 / 60); step(1 / 60); t += 1 / 60; } if (t >= 60) n++; ts.push(Math.round(t)); cats += count(); far = Math.max(far, meters()); }
     return [n >= 8, '60秒つづいた ' + n + '/10回(秒: ' + ts.join(' ') + ')、最後の仲間の平均 ' + (cats / 10).toFixed(1) + '匹、最長 ' + far + 'm'];
   });
+  // 上側の条件: 下手だと早めに終わる、上手だと長く続く、点に腕前の差が出る(8通りの並び、4分まで)
+  const skillRun = opt => { const ts = [], sc = []; for (let sd = 1; sd <= 8; sd++) { reset(sd * 17); const p = makePilot(SELF, Object.assign({ seed: sd }, opt)); let t = 0; while (t < 240 && G.mode === 'play') { p(1 / 60); step(1 / 60); t += 1 / 60; } ts.push(t); sc.push(score()); } ts.sort((a, b) => a - b); sc.sort((a, b) => a - b); return { med: Math.round(ts[4]), min: Math.round(ts[0]), long: ts.filter(x => x >= 180).length, score: sc[4] }; };
+  let sk = null; try { sk = { bad: skillRun({ miss: 0.25, every: 12 }), mid: skillRun({ miss: 0.08, every: 6 }), good: skillRun({}) }; } catch (err) { sk = null; }
+  T('下手な自動操作(4つに1つを見落とし、反応は0.2秒おき)は、続く時間の真ん中が45秒から3分の間', () => [sk && sk.bad.med >= 45 && sk.bad.med <= 180, sk ? '真ん中 ' + sk.bad.med + '秒、いちばん短い回 ' + sk.bad.min + '秒' : '測れなかった']);
+  T('上手な自動操作(見落としなし)は、8回のうち6回以上、3分つづく', () => [sk && sk.good.long >= 6, sk ? '3分つづいた ' + sk.good.long + '/8回' : '測れなかった']);
+  T('続く時間は、下手 < ふつう < 上手の順になる', () => [sk && sk.bad.med < sk.mid.med && sk.mid.med <= sk.good.med, sk ? '真ん中: 下手 ' + sk.bad.med + '秒、ふつう ' + sk.mid.med + '秒、上手 ' + sk.good.med + '秒(4分で打ち切り)' : '測れなかった']);
+  T('点は、上手な操作が下手な操作の2倍以上', () => [sk && sk.good.score >= 2 * sk.bad.score, sk ? '真ん中の点: 下手 ' + sk.bad.score + '、ふつう ' + sk.mid.score + '、上手 ' + sk.good.score : '測れなかった']);
   for (const seed of [1, 2, 3]) T('でたらめな操作で90秒遊んでも壊れない(並び' + seed + ')', () => {
     reset(seed); const r = mulberry(seed * 77 + 5); let runs = 1, ok = true, far = 0, most = 0, best = 0, fev = 0, kicks = 0;
     for (let i = 0; i < 90 * 60; i++) {
@@ -2181,7 +2199,7 @@ function selfTest() {
 }
 
 const SELF = { G, S, swipe, jump, slide, laneFlick, count, HERD_MAX };
-window.gameProto = { G, S, AU, WK, VER, PARTY_MAX, spawnWave, spawnLaser, spawnRain, spawnGather, nightAt, gaitAt, loadRecs, addRec, addFx, WALL_MAX, reset, step, start, startAuto, jump, slide, swipe, wallGo, wallcat, pressJump, pressSlide, laneFlick, makePilot, react, selfTest, renderMs, showTitle, showPause, resume, stray, box, bike, barrier, tarp, item, fishLine, join, count, mult, score, slotOf, HERD_MAX };
+window.gameProto = { G, S, AU, WK, VER, HARD, hardAt, SELF, PARTY_MAX, spawnWave, spawnLaser, spawnRain, spawnGather, nightAt, gaitAt, loadRecs, addRec, addFx, WALL_MAX, reset, step, start, startAuto, jump, slide, swipe, wallGo, wallcat, pressJump, pressSlide, laneFlick, makePilot, react, selfTest, renderMs, showTitle, showPause, resume, stray, box, bike, barrier, tarp, item, fishLine, join, count, mult, score, slotOf, HERD_MAX };
 window.catProto = { S, pose, gaitAt, selfCheck, smoothCheck, update };   // 猫の動きの確認用
 showTitle(); resize();
 { const m = /[?&]auto=(pilot|idle|1)/.exec(location.search); if (m) startAuto(m[1] === 'idle' ? 'idle' : 'pilot'); }   // 住所の最後に ?auto=1 を付けると、最初からおまかせで動く
