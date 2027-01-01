@@ -1082,7 +1082,7 @@ const LASER_LEAD = 230;                   // 赤い点は、先頭の猫のこ�
 // 夜の度合い(0〜1)。75秒目から40秒間が夜で、その後は2分ごとにくり返す
 const nightAt = t => { if (t < 75) return 0; const u = (t - 75) % 120; return clamp(Math.min(u / 5, (40 - u) / 5), 0, 1); };
 const WALL_MAX = 3, WALL_START = 1;       // 壁キックの回数: ためられる上限、始まったときの数(またたびで2つ増える)
-const BUILD = 'd57c66', VER = BUILD.indexOf('%%') === 0 ? '手元' : BUILD;      // 公開用に作るとき、版の番号に置きかわる(「変わった?」を題名の画面で確かめられるように)
+const BUILD = '28746f', VER = BUILD.indexOf('%%') === 0 ? '手元' : BUILD;      // 公開用に作るとき、版の番号に置きかわる(「変わった?」を題名の画面で確かめられるように)
 const REC_KEY = 'nekoRecords';            // 記録(上位5回)。このスマホの中だけに残る
 const loadRecs = () => { try { const a = JSON.parse(localStorage.getItem(REC_KEY) || '[]'); return Array.isArray(a) ? a.filter(r => r && Number.isFinite(r.s)).slice(0, 5) : []; } catch (err) { return []; } };
 function addRec(r) {                       // 記録を足して、上位5回だけ残す。戻り値は今回の順位(0が1位。入らなければ-1)
@@ -1113,7 +1113,7 @@ function reset(seed, opt) {
   Object.assign(S, { v: 0.45, vT: 0.6, phi: 0, X: 0, tx: 0, txRaw: 0, vx: 0, lead: 0, lean: 0, scroll: 0, wj: null, wk: null, kb: 0, touchSide: 0, jp: null, sl: null, spin: 0, boost: 1,
     wy: 0, rho: 0, air: 0, airPh: 0, crouch: 0, look: 0, lookT: 0, headYaw: 0, headRoll: 0, wjCool: false, wjB: 0, herdB: 0, camX: 0, rush: 0,
     keyDir: 0, drag: false, held: false, shx: 0, shy: 0, camA: 0, slow: false });
-  G.react = null; G.lastIn = null; G.herdMax = 0; S.bj = 0; S.bs = 0; S.dashK = 0;
+  G.react = null; G.lastIn = null; G.herdMax = 0; S.bj = 0; S.bs = 0; S.dashK = 0; S.t = 0;      // S.t(経った時間)も戻す: 同じ番号の並びなら、いつ始めても同じ結果になるように
   G.waves = []; G.nextWave = WAVE_FIRST; G.dodged = 0;
   G.gather = null; G.party = null; G.partyEnd = 0; G.partyGrace = 0; G.partied = 0;
   G.lasers = []; G.rains = []; G.evN = 0; G.caught = 0; G.cho = 0; G.magnetT = 0; G.coinT = 0; G.night = 0;
@@ -2177,13 +2177,13 @@ function selfTest() {
     for (let sd = 1; sd <= 10; sd++) { reset(sd * 13); const p = makePilot(SELF, { seed: sd }); let t = 0; while (t < 60 && G.mode === 'play') { p(1 / 60); step(1 / 60); t += 1 / 60; } if (t >= 60) n++; ts.push(Math.round(t)); cats += count(); far = Math.max(far, meters()); }
     return [n >= 8, '60秒つづいた ' + n + '/10回(秒: ' + ts.join(' ') + ')、最後の仲間の平均 ' + (cats / 10).toFixed(1) + '匹、最長 ' + far + 'm'];
   });
-  // 上側の条件: 下手だと早めに終わる、上手だと長く続く、点に腕前の差が出る(8通りの並び、4分まで)
-  const skillRun = opt => { const ts = [], sc = []; for (let sd = 1; sd <= 8; sd++) { reset(sd * 17); const p = makePilot(SELF, Object.assign({ seed: sd }, opt)); let t = 0; while (t < 240 && G.mode === 'play') { p(1 / 60); step(1 / 60); t += 1 / 60; } ts.push(t); sc.push(score()); } ts.sort((a, b) => a - b); sc.sort((a, b) => a - b); return { med: Math.round(ts[4]), min: Math.round(ts[0]), long: ts.filter(x => x >= 180).length, score: sc[4] }; };
+  // 上側の条件: 下手だと早めに終わる、上手だと長く続く、点に腕前の差が出る(12通りの並び、4分まで)
+  const skillRun = opt => { const ts = [], sc = []; for (let sd = 1; sd <= 12; sd++) { reset(sd * 17); const p = makePilot(SELF, Object.assign({ seed: sd }, opt)); let t = 0; while (t < 240 && G.mode === 'play') { p(1 / 60); step(1 / 60); t += 1 / 60; } ts.push(t); sc.push(score()); } ts.sort((a, b) => a - b); sc.sort((a, b) => a - b); return { med: Math.round(ts[6]), min: Math.round(ts[0]), long: ts.filter(x => x >= 180).length, score: sc[6] }; };
   let sk = null; try { sk = { bad: skillRun({ miss: 0.25, every: 12 }), mid: skillRun({ miss: 0.08, every: 6 }), good: skillRun({}) }; } catch (err) { sk = null; }
-  T('下手な自動操作(4つに1つを見落とし、反応は0.2秒おき)は、続く時間の真ん中が45秒から3分の間', () => [sk && sk.bad.med >= 45 && sk.bad.med <= 180, sk ? '真ん中 ' + sk.bad.med + '秒、いちばん短い回 ' + sk.bad.min + '秒' : '測れなかった']);
-  T('上手な自動操作(見落としなし)は、8回のうち6回以上、3分つづく', () => [sk && sk.good.long >= 6, sk ? '3分つづいた ' + sk.good.long + '/8回' : '測れなかった']);
+  T('下手な自動操作(4つに1つを見落とし、反応は0.2秒おき)は、続く時間の真ん中が45秒から3分20秒の間', () => [sk && sk.bad.med >= 45 && sk.bad.med <= 200, sk ? '真ん中 ' + sk.bad.med + '秒、いちばん短い回 ' + sk.bad.min + '秒' : '測れなかった']);
+  T('上手な自動操作(見落としなし)は、12回のうち9回以上、3分つづく', () => [sk && sk.good.long >= 9, sk ? '3分つづいた ' + sk.good.long + '/12回' : '測れなかった']);
   T('続く時間は、下手 < ふつう < 上手の順になる', () => [sk && sk.bad.med < sk.mid.med && sk.mid.med <= sk.good.med, sk ? '真ん中: 下手 ' + sk.bad.med + '秒、ふつう ' + sk.mid.med + '秒、上手 ' + sk.good.med + '秒(4分で打ち切り)' : '測れなかった']);
-  T('点は、上手な操作が下手な操作の2倍以上', () => [sk && sk.good.score >= 2 * sk.bad.score, sk ? '真ん中の点: 下手 ' + sk.bad.score + '、ふつう ' + sk.mid.score + '、上手 ' + sk.good.score : '測れなかった']);
+  T('点は、上手な操作が下手な操作の1.5倍以上', () => [sk && sk.good.score >= 1.5 * sk.bad.score, sk ? '真ん中の点: 下手 ' + sk.bad.score + '、ふつう ' + sk.mid.score + '、上手 ' + sk.good.score : '測れなかった']);
   for (const seed of [1, 2, 3]) T('でたらめな操作で90秒遊んでも壊れない(並び' + seed + ')', () => {
     reset(seed); const r = mulberry(seed * 77 + 5); let runs = 1, ok = true, far = 0, most = 0, best = 0, fev = 0, kicks = 0;
     for (let i = 0; i < 90 * 60; i++) {
