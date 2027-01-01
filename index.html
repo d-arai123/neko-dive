@@ -21,7 +21,7 @@
   .ov { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(10, 10, 16, 0.42); }
   .ov[hidden] { display: none; }
   .ov.top { align-items: flex-start; padding-top: 7vh; background: rgba(10, 10, 16, 0.18); }   /* 結果の画面は上に寄せて、毛づくろいする猫が見えるようにする */
-  .card { background: rgba(21, 22, 28, 0.92); border: 1px solid #4a4e60; border-radius: 14px; padding: 20px 20px 14px; max-width: 330px; width: 100%; text-align: center; }
+  .card { max-height: 92vh; overflow-y: auto; background: rgba(21, 22, 28, 0.92); border: 1px solid #4a4e60; border-radius: 14px; padding: 20px 20px 14px; max-width: 330px; width: 100%; text-align: center; }
   .card h1 { font-size: 19px; margin: 0 0 10px; }
   .card li, .card td { font-size: 14px; line-height: 1.7; text-align: left; }
   .card ul { padding-left: 1.2em; margin: 6px 0 14px; }
@@ -34,6 +34,7 @@
   .sub { font-size: 14px; padding: 9px 16px; border-radius: 999px; border: 1px solid #5a5f74; background: #24262f; color: #e9e9ee; }
   .sub.on { background: #e9e9ee; color: #15161c; border-color: #e9e9ee; font-weight: 700; }
   .lbl { font-size: 12px; color: #a9abb8; margin: 0 0 6px; }
+  .card tr.me td { color: #f4d44a; font-weight: 700; }
   #pauseBtn { position: absolute; top: 10px; right: 10px; width: 46px; height: 46px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.35); background: rgba(21, 22, 28, 0.55); color: #fff; font-size: 17px; font-weight: 700; letter-spacing: 2px; padding: 0 0 0 2px; }
   #pauseBtn[hidden] { display: none; }
 </style>
@@ -318,8 +319,11 @@ function wallGo(side) {
   const w = S.wk;
   if (w) {
     if (w.ph !== 'fly' || w.side === side || w.chain || w.n >= 3) return false;
-    w.chain = true; return true;
+    if (G.wallN <= 0) { G.noWall = 1; sfx('no'); return false; }
+    G.wallN--; w.chain = true; return true;
   }
+  if (G.wallN <= 0) { G.noWall = 1; sfx('no'); return false; }      // 回数がない(またたびで増える)
+  G.wallN--;
   if (S.sl) { S.sl = null; S.crouch = 0; S.air = 0; }
   if (!S.jp || S.jp.land >= 0) { S.jp = { t: JP.PRE, t0: 0, vy: 0, air: false, dj: true, spinT: -1, spun: true, land: -1, dir: 1 }; G.jumps++; sfx('jump'); }   // 地面から: 沈み込みを省いて、すぐに踏み切る
   S.wk = { ph: 'to', side, t: 0, vx: 0, vy: 0, n: 0, spinT: -1, spun: false, chain: false };
@@ -842,20 +846,20 @@ function tint(k) {
 // 頭(丸い顔: 頭、ほっぺ、口元、耳、目、ひげ、鼻、口)。H は頭の中の位置を世界の位置に直す関数
 function addHead(H, Hn, head) {
   sph(head, 5.5, false);
-  sph(H(V3(0, -1.9, 3.6)), 2.4, false);
+  sph(H(V3(0, -1.9, 3.6)), C.busa ? 3.0 : 2.4, false);
   const fwd = Hn(V3(0, 0, 1));
   for (const sd of [-1, 1]) {
     const fl = C.earFlat + (sd === C.twSide && C.twP < 1 ? 0.9 * Math.sin(Math.PI * C.twP) : 0);
-    sph(H(V3(sd * 2.9, -1.7, 1.4)), 3.4, false);
+    sph(H(V3(sd * (C.busa ? 3.5 : 2.9), C.busa ? -2.4 : -1.7, 1.4)), C.busa ? 4.5 : 3.4, false);
     const e = [V3(sd * 5.1, 2.3, -0.4), V3(sd * 0.9, 4.9, 0.3), V3(sd * (4.3 + 0.6 * fl), 9.8 - 2.6 * fl, -0.6 - 2.6 * fl)];
     const ec = mul(add(add(e[0], e[1]), e[2]), 1 / 3);
     prims.push({ t: 1, pts: e.map(H), c: curBody });                                                    // 耳
     prims.push({ t: 6, pts: e.map(q => H(add(mix(q, ec, 0.42), V3(0, -0.3, 0.5)))), n: fwd });         // 耳の内側
-    prims.push({ t: 2, a: H(V3(sd * 2.6, 0.58, 4.85)), n: Hn(norm(V3(sd * 1.5, 0.3, 4.6))), r: 1.75, op: C.eyeOpen, lk: C.look });   // 目
+    prims.push({ t: 2, a: H(V3(sd * 2.6, 0.58, 4.85)), n: Hn(norm(V3(sd * 1.5, 0.3, 4.6))), r: 1.75, op: C.eyeOpen, lk: C.look, lid: C.busa ? 0.44 : 0, c: curBody });   // 目
     if (!C.lod) for (let w = 0; w < 3; w++) prims.push({ t: 3, a: H(V3(sd * 1.8, -1.6, 5.4)), b: H(V3(sd * 8.6, -0.3 - w * 1.25, 3.4)), n: fwd });
   }
   prims.push({ t: 4, a: H(V3(0, -0.75, 6.0)), n: fwd, r: 0.8 });                                       // 鼻
-  if (!C.lod) prims.push({ t: 7, n: fwd, pts: [V3(0, -1.5, 6.05), V3(-0.75, -2.8, 5.9), V3(-1.65, -2.2, 5.5), V3(0.75, -2.8, 5.9), V3(1.65, -2.2, 5.5)].map(H) });   // 口
+  if (!C.lod) prims.push({ t: 7, n: fwd, flat: !!C.busa, pts: [V3(0, -1.5, 6.05), V3(-0.75, -2.8, 5.9), V3(-1.65, -2.2, 5.5), V3(0.75, -2.8, 5.9), V3(1.65, -2.2, 5.5)].map(H) });   // 口
 }
 
 // 走っている猫の部品を並べる(歩みの進み具合 phi のときの姿)。戻り値は頭の位置
@@ -976,8 +980,13 @@ function paintCat(headW) {
       if (vis > 0.1) {
         const p = proj(q.a), r = q.r * p.s, k = clamp(vis * 1.5, 0.3, 1), op = q.op;
         ctx.fillStyle = '#f4d44a'; ctx.beginPath(); ctx.ellipse(p.x, p.y, r * k, r * op, 0, 0, TAU); ctx.fill();
-        ctx.fillStyle = '#0c0c10'; ctx.beginPath(); ctx.ellipse(p.x, p.y, r * k * lerp(0.36, 0.72, q.lk), r * 0.84 * op, 0, 0, TAU); ctx.fill();
-        if (op > 0.6 && r > 1.6) {        // 瞳の光
+        if (q.lid) {                      // ぶさかわ顔: 小さな瞳と、半分おりたまぶた(じとっとした目)
+          const ly = p.y - r * op + 2 * r * op * q.lid;
+          ctx.fillStyle = '#0c0c10'; ctx.beginPath(); ctx.ellipse(p.x, p.y + r * 0.3, r * k * 0.3, r * 0.42, 0, 0, TAU); ctx.fill();
+          ctx.save(); ctx.beginPath(); ctx.ellipse(p.x, p.y, r * k * 1.1, r * op * 1.1, 0, 0, TAU); ctx.clip(); ctx.fillStyle = q.c; ctx.fillRect(p.x - r * 1.4, p.y - r * 1.4, r * 2.8, ly - (p.y - r * 1.4)); ctx.restore();
+          ctx.strokeStyle = 'rgba(150,160,200,0.4)'; ctx.lineWidth = Math.max(1, r * 0.12); ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(p.x - r * k * 0.95, ly); ctx.lineTo(p.x + r * k * 0.95, ly); ctx.stroke();
+        } else { ctx.fillStyle = '#0c0c10'; ctx.beginPath(); ctx.ellipse(p.x, p.y, r * k * lerp(0.36, 0.72, q.lk), r * 0.84 * op, 0, 0, TAU); ctx.fill(); }
+        if (!q.lid && op > 0.6 && r > 1.6) {        // 瞳の光
           ctx.fillStyle = 'rgba(255,255,255,0.95)'; ctx.beginPath(); ctx.arc(p.x - r * k * 0.32, p.y - r * 0.36, r * 0.27, 0, TAU); ctx.fill();
           ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.beginPath(); ctx.arc(p.x + r * k * 0.3, p.y + r * 0.34, r * 0.13, 0, TAU); ctx.fill();
         }
@@ -994,8 +1003,10 @@ function paintCat(headW) {
       if (dot(q.n, toC) > 0.25) {
         const p = q.pts.map(proj);
         ctx.strokeStyle = 'rgba(215,215,228,0.6)'; ctx.lineWidth = Math.max(0.7, 0.16 * p[0].s); ctx.lineCap = 'round';
-        ctx.beginPath(); ctx.moveTo(p[0].x, p[0].y); ctx.quadraticCurveTo(p[1].x, p[1].y, p[2].x, p[2].y);
-        ctx.moveTo(p[0].x, p[0].y); ctx.quadraticCurveTo(p[3].x, p[3].y, p[4].x, p[4].y); ctx.stroke();
+        ctx.beginPath();
+        if (q.flat) { ctx.moveTo(p[2].x, p[2].y); ctx.lineTo(p[0].x, p[0].y); ctx.lineTo(p[4].x, p[4].y); }      // への字の口
+        else { ctx.moveTo(p[0].x, p[0].y); ctx.quadraticCurveTo(p[1].x, p[1].y, p[2].x, p[2].y); ctx.moveTo(p[0].x, p[0].y); ctx.quadraticCurveTo(p[3].x, p[3].y, p[4].x, p[4].y); }
+        ctx.stroke();
       }
     }
   }
@@ -1059,6 +1070,16 @@ const G = { mode: 'title', time: 0, herd: [], gone: [], ents: [], hist: [], extr
 const MAXH = 18;                          // 画面に描く仲間の上限(これを超えた分は数だけ数える)
 const LANES = [-60, 0, 60];               // 道は3列。物も猫も、この3つの位置だけに置く
 const HERD_MAX = 9, BUF = 0.15;           // 仲間の上限、先行受付の長さ(秒)
+const WALL_MAX = 3, WALL_START = 1;       // 壁キックの回数: ためられる上限、始まったときの数(またたびで2つ増える)
+const BUILD = 'e2f435', VER = BUILD.indexOf('%%') === 0 ? '手元' : BUILD;      // 公開用に作るとき、版の番号に置きかわる(「変わった?」を題名の画面で確かめられるように)
+const REC_KEY = 'nekoRecords';            // 記録(上位5回)。このスマホの中だけに残る
+const loadRecs = () => { try { const a = JSON.parse(localStorage.getItem(REC_KEY) || '[]'); return Array.isArray(a) ? a.filter(r => r && Number.isFinite(r.s)).slice(0, 5) : []; } catch (err) { return []; } };
+function addRec(r) {                       // 記録を足して、上位5回だけ残す。戻り値は今回の順位(0が1位。入らなければ-1)
+  const a = loadRecs(); a.push(r); a.sort((p, q) => q.s - p.s); const top = a.slice(0, 5);
+  try { localStorage.setItem(REC_KEY, JSON.stringify(top)); } catch (err) { /* 保存できなくても遊べる */ }
+  return top.indexOf(r);
+}
+const recRows = (recs, me) => '<table>' + recs.map((r, i) => '<tr' + (i === me ? ' class="me"' : '') + '><td>' + (i + 1) + '位 ' + r.d + '</td><td>' + r.s + ' 点 / ' + r.m + ' m</td></tr>').join('') + '</table>';
 const GROOM_AT = 0.5, RESULT_AT = 1.5;    // 終わってから、毛づくろいが始まるまで・結果の札が出るまでの秒数(札より先に、毛づくろいを見せる)
 const BEST_KEY = 'nekoBest';
 const loadBest = () => { try { return +localStorage.getItem(BEST_KEY) || 0; } catch (err) { return 0; } };
@@ -1082,6 +1103,8 @@ function reset(seed, opt) {
     wy: 0, rho: 0, air: 0, airPh: 0, crouch: 0, look: 0, lookT: 0, headYaw: 0, headRoll: 0, wjCool: false, wjB: 0, herdB: 0, camX: 0, rush: 0,
     keyDir: 0, drag: false, held: false, shx: 0, shy: 0, camA: 0, slow: false });
   G.react = null; G.lastIn = null; G.herdMax = 0; S.bj = 0; S.bs = 0; S.dashK = 0;
+  G.wallN = WALL_START; G.noWall = 0; G.kyuri = 0; G.nextMile = 500; G.rank = -1; G.passedBest = false;
+  G.bestM = G.testing || G.auto || G.mode !== 'play' ? 0 : Math.max(0, ...loadRecs().map(r => r.m || 0));      // これまでの最長きょり(道の上に目じるしを出す)
   S.g = gaitAt(S.v);
   for (let i = 0; i < 4; i++) { S.fx[i] = S.fl[i] = footWidth(i, S.g); S.st[i] = false; }
   S.tail.fill(0);
@@ -1118,6 +1141,8 @@ function sfx(name, n) {
   else if (name === 'meow') { const k = Math.pow(2, (n % 8) / 12); tone(660 * k, 1050 * k, 0.09, 'sine', 0.13); tone(1050 * k, 760 * k, 0.17, 'sine', 0.11, 0.08); }
   else if (name === 'jump') tone(300, 640, 0.14, 'sine', 0.09);
   else if (name === 'dash') noise(0.05, 0.05, 1800);
+  else if (name === 'no') tone(190, 140, 0.12, 'square', 0.05);
+  else if (name === 'kyuri') { tone(900, 300, 0.18, 'sawtooth', 0.07); tone(240, 200, 0.3, 'triangle', 0.08, 0.16); }
   else if (name === 'kick') { const f = 196 * Math.pow(2, Math.min(n, 8) / 6); noise(0.06, 0.12, 500); tone(f, f * 2.2, 0.16, 'triangle', 0.11, 0.02); }
   else if (name === 'spin') { tone(520, 1400, 0.3, 'triangle', 0.09); }
   else if (name === 'trick') { tone(880, 880, 0.07, 'triangle', 0.1); tone(1320, 1320, 0.07, 'triangle', 0.1, 0.07); tone(1760, 1760, 0.14, 'triangle', 0.1, 0.14); }
@@ -1134,7 +1159,12 @@ function sfx(name, n) {
 }
 
 // ---- 得点が入る演出(文字、きらめき、ゲージ) ----
-function addFx(txt, p, col, size) { G.fx.push({ txt, p, col, t: 0, size: size || 1 }); }
+function addFx(txt, p, col, size) {       // 文字は、決まった場所に1つだけ出す(重ならないように)。大きな知らせは、0.5秒は上書きされない
+  if (!txt) return;
+  const cur = G.fx[0], sz = size || 1;
+  if (cur && cur.size >= 1.5 && cur.t < 0.5 && sz < 1.5) return;
+  G.fx = [{ txt, col: col || '#ffffff', t: 0, size: sz }];
+}
 function burst(p, n, col, sp) {            // きらめきを散らす
   if (G.testing) return;
   for (let i = 0; i < n; i++) { const a = Math.random() * TAU, u = Math.random(), s = (sp || 150) * (0.4 + Math.random());
@@ -1154,12 +1184,12 @@ function startFever() {                    // まっしぐら: しばらくの�
 function wallKick(n, sd, just) {           // 壁を蹴った(続けて蹴るほど点が増える。ぴったり合うと追加の点)
   G.kicks++; G.kickMax = Math.max(G.kickMax, n); if (just) G.justs++;
   const pts = 20 * n + (just ? 30 : 0), k = G.fever > 0 ? 2 : 1;
-  reward(pts, (just ? 'ぴったり! ' : '') + '壁キック' + (n > 1 ? '×' + n : '') + ' +' + pts * k, V3(sd * 104, S.wy + 46, 20), just ? '#fff09a' : '#b8f0ff', 1.15 + 0.1 * Math.min(n, 4) + (just ? 0.15 : 0));
+  reward(pts, '壁キック' + (n > 1 ? '×' + n : '') + '!', V3(sd * 104, S.wy + 46, 20), just ? '#fff09a' : '#b8f0ff', 1.15 + 0.1 * Math.min(n, 4) + (just ? 0.15 : 0));
   addGauge(just ? 12 : 8); sfx('kick', n + (just ? 2 : 0)); burst(V3(sd * 147, S.wy + 8, 15), just ? 18 : 10, just ? [255, 240, 154] : [200, 224, 255], 200);
   G.hitStop = 2; G.shake = Math.max(G.shake, 0.07); G.kickB = 1;                    // 一瞬止めて手ごたえを出し、蹴った後は勢いが増す
 }
 function trick() {                         // 回転ジャンプが決まった
-  G.tricks++; reward(30, '回転! +' + (G.fever > 0 ? 60 : 30), V3(S.X, S.wy + 46, 20), '#9fe8ff', 1.3); addGauge(12); sfx('trick'); burst(V3(S.X, S.wy + 20, 15), 16, [160, 232, 255], 190);
+  G.tricks++; reward(30, '回転!', V3(S.X, S.wy + 46, 20), '#9fe8ff', 1.3); addGauge(12); sfx('trick'); burst(V3(S.X, S.wy + 20, 15), 16, [160, 232, 255], 190);
 }
 
 // ---- 物を置く ----
@@ -1181,7 +1211,7 @@ function spawn() {
     const d = G.nextD, r = G.rnd, n = G.chunk++, li = () => Math.floor(r() * 3), lane = () => LANES[li()], side = () => r() < 0.5 ? 1 : -1;
     const other = x => x === 0 ? side() * 60 : (r() < 0.5 ? 0 : -x);           // x とは別の列
     // 最初の30秒ほどは、左右とジャンプだけで進める物を順に出す。6つ目で必ずまたたびが出る。すべり込みが要る幕は、その後から
-    const first = [10, 0, 1, 3, 0, 8, 2, 4], rest = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11];
+    const first = [10, 0, 1, 3, 0, 8, 2, 4, 12], rest = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12];
     const pick = n < first.length ? first[n] : (n % 14 === 13 ? 8 : rest[Math.floor(r() * rest.length)]);
     if (pick === 0) { const k = 1 + Math.floor(r() * 2), x = n < first.length ? side() * 60 : lane(); /* 最初のうちは、街の猫は必ずとなりの列にいる(動かないと仲間にならない) */ for (let i = 0; i < k; i++) stray(x, d + i * 110); if (n < first.length) fishLine(x, d - 330, 5); else fishLine(other(x), d, 5); }   // 最初のうちは、にぼしをたどると猫に会える
     else if (pick === 1) { const x = n < first.length ? 0 : lane(), tall = n >= first.length && r() < 0.35, o = other(x); box(x, d, tall); fishLine(o, d - 160, 4); if (r() < 0.7) stray(o, d + 160); }
@@ -1193,6 +1223,7 @@ function spawn() {
     else if (pick === 7) { tarp(d); fishLine(lane(), d - 120, 6, 48); stray(lane(), d + 300); }
     else if (pick === 8) { item('matatabi', lane(), d + 100, 20); fishLine(0, d + 300, 8, 70); stray(-60, d + 420); stray(60, d + 560); }
     else if (pick === 9) { item(r() < 0.5 ? 'bell' : 'fish', lane(), d, 18); for (let i = 0; i < 9; i++) item('fish', LANES[(i / 3 | 0) % 3], d + 120 + i * 62); }
+    else if (pick === 12) { const x = lane(); fishLine(x, d, 3, 70); item('kyuri', x, d + 250, 6); fishLine(x, d + 340, 3, 70); }        /* にぼしの道の途中に、きゅうり(拾うとダメ)。となりの列へよけるか、跳びこえる */
     else if (pick === 11) { const sd = side(); wallcat(sd, d); wallcat(sd, d + 160); fishLine(-sd * 60, d + 500, 5, 70); }        /* 壁の棚の猫。その壁を蹴ると仲間になる */
     else { const lr = r() < 0.5 ? 0 : 2; for (let i = 0; i < 12; i++) item('fish', LANES[[1, lr, 1][i / 4 | 0]], d + i * 80); }        // にぼしの道
     G.nextD += Math.max(820, S.g.V * 0.85) + r() * 260;
@@ -1213,8 +1244,8 @@ function histAt(s) {
   return h[0] || { s: 0, X: S.X, wy: 0, rho: 0, spin: 0, air: 0, airPh: 0, crouch: 0, lead: 0, lean: 0, low: false };
 }
 function join(e) {
-  if (count() >= HERD_MAX) { reward(40, 'まんいん! +' + (G.fever > 0 ? 80 : 40), V3(e.x, 40, 30), '#ffe58a', 1.05); sfx('coin', 8); return; }   // 仲間は9匹まで。それ以上は点になる
-  G.joined++; reward(20, '+1', V3(e.x, 40, 30), '#ffe58a', 1.15); addGauge(6); sfx('meow', G.joined); burst(V3(e.x, 18, 20), 12, [255, 226, 140]);
+  if (count() >= HERD_MAX) { reward(40, null); sfx('coin', 8); return; }   // 仲間は9匹まで。それ以上は点になる
+  G.joined++; reward(20, null); addGauge(6); sfx('meow', G.joined); burst(V3(e.x, 18, 20), 12, [255, 226, 140]);
   if (G.herd.length >= MAXH) { G.extra++; return; }
   const sl = slotOf(G.herd.length); G.herdMax = Math.max(G.herdMax, count() + 1);
   G.herd.push({ col: e.col, phase: G.rnd(), sx: sl.x, sz: sl.z, joinK: 0, fromX: e.x, fromD: e.d, fromY: e.kind === 'wallcat' ? 42 : 0,
@@ -1261,7 +1292,7 @@ function catHits(xc, yb, top, zA, zB) {
   return null;
 }
 function smash(e) {                        // 障害物を吹き飛ばす(まっしぐら中)
-  e.hit = true; reward(30, '+' + (G.fever > 0 ? 60 : 30), V3((e.x0 + e.x1) / 2 * 0.3 + S.X * 0.7, 46, 30), '#ffc27a', 1.15); G.shake = 0.1; sfx('smash');
+  e.hit = true; reward(30, null); G.shake = 0.1; sfx('smash');
   burst(V3(clamp(S.X, e.x0, e.x1), 24, 30), 18, e.kind === 'barrier' ? [240, 198, 60] : e.kind === 'tarp' ? [70, 120, 200] : [198, 156, 106], 260);
 }
 function collide(dt) {
@@ -1274,12 +1305,16 @@ function collide(dt) {
         : (fev || S.touchSide === e.side || (S.wk && S.wk.ph === 'cling' && S.wk.side === e.side)) && ez > -80 && ez < 300;      // 壁に触れると、近くの棚の猫がまとめて仲間になる
       if (ok) { e.taken = true; join(e); }
     } else {                                                        // アイテムを取る
-      if (fev && ez < 420 && ez > 0) { e.x += (xc - e.x) * Math.min(1, dt * 7); e.y += (yb + 16 - e.y) * Math.min(1, dt * 7); }   // まっしぐら中は引き寄せる
+      if (fev && ez < 420 && ez > 0 && e.kind !== 'kyuri') { e.x += (xc - e.x) * Math.min(1, dt * 7); e.y += (yb + 16 - e.y) * Math.min(1, dt * 7); }   // まっしぐら中は引き寄せる
       if (Math.abs(xc - e.x) < 30 && ez > -18 && ez < 58 && Math.abs(yb + 15 - e.y) < 36) {
         e.taken = true;
         const p = V3(e.x, e.y + 12, 26);
-        if (e.kind === 'fish') { G.combo++; G.comboT = 1.5; const pts = 10 + 2 * Math.min(G.combo, 20); reward(pts, G.combo % 5 === 0 ? G.combo + 'れんぞく!' : null, p, '#ffffff'); addGauge(2.2); sfx('coin', G.combo); burst(p, 4, [226, 232, 244], 110); }
-        else if (e.kind === 'matatabi') { react('mata'); addFx('またたび!', p, '#a8ff9a', 1.4); burst(p, 20, [168, 255, 154], 220); if (fev) G.fever = Math.min(FEVER_T, G.fever + 3); else { G.gauge = 100; startFever(); } }
+        if (e.kind === 'fish') { G.combo++; G.comboT = 1.5; const pts = 10 + 2 * Math.min(G.combo, 20); reward(pts, null); addGauge(2.2); sfx('coin', G.combo); burst(p, 4, [226, 232, 244], 110); }
+        else if (e.kind === 'matatabi') { G.wallN = Math.min(WALL_MAX, G.wallN + 2); burst(p, 20, [168, 255, 154], 220); if (fev) G.fever = Math.min(FEVER_T, G.fever + 3); else { G.gauge = 100; startFever(); } }
+        else if (e.kind === 'kyuri') {                                 // 拾うとダメな物: 画面いっぱいに、こっちを見る顔が出て、前が見えにくくなる(遊びは止まらない)
+          if (fev) { burst(p, 10, [120, 170, 90], 200); sfx('smash'); }
+          else { G.kyuri++; G.combo = 0; react('kyuri'); sfx('kyuri'); burst(p, 14, [190, 90, 220], 200); G.shake = Math.max(G.shake, 0.1); }
+        }
         else if (e.kind === 'bell') { G.shield = true; addFx('鈴のお守り', p, '#ffd24a', 1.2); sfx('bell'); burst(p, 12, [255, 214, 90]); }
       }
     }
@@ -1296,10 +1331,9 @@ function collide(dt) {
     } else if (ez + e.len <= 2 && e.minGap !== undefined) {
       e.passed = true;
       if (fev) continue;
-      if (e.kind === 'tarp' && !e.late) { reward(30, 'くぐった! +30', V3(S.X, 40, 20), '#bfe0ff'); addGauge(8); }
+      if (e.kind === 'tarp' && !e.late) { reward(30, 'くぐった!', null, '#bfe0ff'); addGauge(8); }
       else if (e.late || (e.minGap >= 0 && e.minGap < NEAR)) {      // ギリギリ(すれすれ、または直前でよけた): 一瞬スローになって、猫がこちらを振り向く
-        react('near', (e.x0 + e.x1) / 2 >= S.X ? 1 : -1);
-        G.near++; G.nearRow++; reward(50, 'ギリギリ! +50', V3(S.X, 48, 20), '#ff9ad0', 1.3); addGauge(14); G.slowT = 0.3; sfx('near');
+        G.near++; G.nearRow++; reward(50, 'ギリギリ!', null, '#ff9ad0', 1.3); addGauge(14); G.slowT = 0.3; sfx('near');
         lookBack((e.x0 + e.x1) / 2 >= S.X ? 1 : -1, Math.min(2.4, 1.15 + 0.35 * (G.nearRow - 1)));       // 続けて決めるほど、長くこちらを見る
         burst(V3(S.X, 20, 10), 10, [255, 154, 208]);
       } else G.nearRow = 0;
@@ -1312,7 +1346,7 @@ function collide(dt) {
     else if (G.inv <= 0) {                 // 先頭の猫が当たった
       e.hit = true; G.hitStop = 3; G.shake = 0.18; G.combo = 0; G.nearRow = 0;
       if (G.shield) { G.shield = false; G.inv = 0.9; addFx('鈴が守った!', V3(S.X, 44, 20), '#ffd24a', 1.2); sfx('bell'); burst(V3(S.X, 24, 15), 14, [255, 214, 90]); }
-      else if (count() > 0) { const n = Math.ceil(count() / 2); lose(n); react('hit'); G.inv = 1.0; S.v *= 0.72; G.hits++; addFx('-' + n, V3(S.X, 44, 20), '#ff8a7a', 1.2); sfx('hit'); lookBack(S.camX >= S.X ? 1 : -1, 1.3); }   // 何事もなかった顔でこちらを見る
+      else if (count() > 0) { const n = Math.ceil(count() / 2); lose(n); G.inv = 1.0; S.v *= 0.72; G.hits++; addFx('仲間 -' + n, null, '#ff8a7a', 1.3); sfx('hit'); lookBack(S.camX >= S.X ? 1 : -1, 1.3); }   // 何事もなかった顔でこちらを見る
       else { G.mode = 'ending'; react('over'); sfx('hit'); sfx('over'); }           // 先頭の1匹だけのときに当たると終了
     }
   }
@@ -1320,7 +1354,7 @@ function collide(dt) {
     const f = G.herd[i];
     if (f.joinK < 1) continue;
     const o = catHits(f.wx, f.wyb, f.wyb + (f.low ? 17 : 30), f.zoff + 2, f.zoff + 36);
-    if (o) { if (o.kind === 'box' || o.kind === 'stack') o.hit = true; scatter(f); G.herd.splice(i, 1); addFx('-1', V3(f.wx, 40, f.zoff + 20), '#ff8a7a'); }
+    if (o) { if (o.kind === 'box' || o.kind === 'stack') o.hit = true; scatter(f); G.herd.splice(i, 1); }
   }
 }
 
@@ -1330,7 +1364,7 @@ function step(dtReal) {
   if (G.react) { G.react.t += dtReal; if (G.react.t >= G.react.dur) G.react = null; }
   if (G.lastIn) G.lastIn.t += dtReal;
   if (G.mode === 'over') { S.t += dtReal; G.overT += dtReal; updateFx(dtReal); return; }
-  const dt = dtReal * (G.react && G.react.kind !== 'near' ? 0.2 : G.slowT > 0 ? 0.42 : 1);   // 反応の大写しの間は、ほぼ止まって見える                  // ギリギリのときなどは、一瞬スローにする
+  const dt = dtReal * (G.react && G.react.kind === 'over' ? 0.2 : G.slowT > 0 ? 0.42 : 1);   // 反応の大写しの間は、ほぼ止まって見える                  // ギリギリのときなどは、一瞬スローにする
   G.slowT = Math.max(0, G.slowT - dtReal);
   if (S.keyDir) S.txRaw = clamp(S.txRaw + S.keyDir * 360 * dt, -125, 125);
   else if (!S.drag) S.txRaw = clamp(S.txRaw, -70, 70);
@@ -1349,10 +1383,12 @@ function step(dtReal) {
   update(dt);
   if (G.mode === 'play') {
     spawn(); collide(dt);
-    if (meters() >= G.nextMile) { addFx(G.nextMile + 'm!', V3(S.X, 70, 40), '#ffffff', 1.4); G.nextMile += 100; sfx('mile'); G.pop = 1; }
+    if (meters() >= G.nextMile) { addFx(G.nextMile + 'm', null, '#ffffff', 1.3); G.nextMile += 500; sfx('mile'); G.pop = 1; }
+    if (G.bestM >= 30 && !G.passedBest && meters() >= G.bestM) { G.passedBest = true; addFx('最長きょり こえた!', null, '#ffd24a', 1.6); sfx('fever'); burst(V3(S.X, 24, 15), 24, [255, 214, 90], 240); G.flash = 0.6; }
   }
   updateHerd(dt); updateFx(dt);
-  if (G.mode === 'ending' && S.v < 0.06 && !S.wk && !S.jp) { G.mode = 'over'; G.overT = 0; G.newBest = score() > G.best; G.best = Math.max(G.best, score()); if (!G.testing && !G.auto) saveBest(G.best); }
+  if (G.mode === 'ending' && S.v < 0.06 && !S.wk && !S.jp) { G.mode = 'over'; G.overT = 0; G.newBest = G.best > 0 && score() > G.best; G.best = Math.max(G.best, score());
+    if (!G.testing && !G.auto) { saveBest(G.best); const now = new Date(); G.rank = addRec({ s: score(), m: meters(), c: G.joined, d: (now.getMonth() + 1) + '/' + now.getDate() }); } }
 }
 
 function updateFx(dt) {
@@ -1360,6 +1396,7 @@ function updateFx(dt) {
   if (G.fx.length) G.fx = G.fx.filter(f => f.t < 1.0);
   for (const q of G.parts) { q.t += dt; q.p.x += q.v.x * dt; q.p.y = Math.max(0.5, q.p.y + q.v.y * dt); q.p.z += (q.v.z - S.g.V * S.boost * 0.9) * dt; q.v.y -= 520 * dt; }
   if (G.parts.length) G.parts = G.parts.filter(q => q.t < q.life);
+  G.noWall = Math.max(0, G.noWall - dt * 2.5);
   G.shake = Math.max(0, G.shake - dt); G.pop = Math.max(0, G.pop - dt * 5); G.flash = Math.max(0, G.flash - dt * 2.5);
   const k = G.shake / 0.18 * 7;
   S.shx = k ? Math.sin(S.t * 91) * k : 0; S.shy = k ? Math.cos(S.t * 77) * k : 0;
@@ -1379,7 +1416,7 @@ function drawFx() {
   }
   ctx.textAlign = 'center';
   for (const f of G.fx) {                  // +1 などの文字(出た瞬間に大きく弾んで、上へ流れて消える)
-    const q = proj(V3(f.p.x, f.p.y + f.t * 46, f.p.z)), a = clamp(1.5 - f.t / 0.62, 0, 1), sc = f.size * (1 + 0.5 * Math.max(0, 1 - f.t / 0.12));
+    const q = { x: W / 2, y: Hh * 0.27 - f.t * 14 }, a = clamp(1.5 - f.t / 0.62, 0, 1), sc = f.size * (1 + 0.5 * Math.max(0, 1 - f.t / 0.12));
     ctx.font = '800 ' + Math.round(22 * sc) + 'px -apple-system, "Hiragino Sans", sans-serif';
     ctx.globalAlpha = a; ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(20,16,30,0.75)'; ctx.strokeText(f.txt, q.x, q.y); ctx.fillStyle = f.col; ctx.fillText(f.txt, q.x, q.y); ctx.globalAlpha = 1;
   }
@@ -1388,14 +1425,14 @@ function drawFx() {
 
 // ---- 画面いっぱいの反応(またたびを取った、ぶつかった、ギリギリ)。見た目は仮で、最終の見た目はCodexが決める ----
 function react(kind, side) {
-  const dur = { hit: 0.8, over: 0.55, mata: 1.0, near: 0.4 }[kind];
+  const dur = { hit: 0.8, over: 0.55, mata: 1.0, near: 0.4, kyuri: 1.6 }[kind];
   G.react = { kind, t: 0, dur, side: side || (S.camX >= S.X ? 1 : -1) };
   if (kind !== 'near') lookBack(G.react.side, dur + 0.45);
 }
 function drawReact() {
   const a = G.react; if (!a) return;
   const q = a.t / a.dur, k = ease(clamp(Math.min(q / 0.1, (1 - q) / 0.16), 0, 1)), f = '-apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif', sd = a.side;
-  const bad = a.kind === 'hit' || a.kind === 'over';
+  const bad = a.kind === 'hit' || a.kind === 'over' || a.kind === 'kyuri';
   ctx.textAlign = 'center'; ctx.lineJoin = 'round';
   if (a.kind === 'near') {                 // ギリギリ: 大きな「!」だけ(遊びのじゃまをしない)
     ctx.save(); ctx.globalAlpha = k; ctx.translate(W * 0.5 + sd * W * 0.25, Hh * 0.4); ctx.rotate(sd * 0.2); ctx.scale(0.6 + 0.4 * k, 0.6 + 0.4 * k);
@@ -1417,7 +1454,7 @@ function drawReact() {
   }
   const keep = { p: cam.p, r: cam.r, u: cam.u, f: cam.f, F: cam.F, cx: cam.cx, cy: cam.cy };
   const turn = ease(Math.min(1, a.t / 0.16)), yaw = 2.65 * sd;
-  C = Object.assign({}, S, { headYaw: lerp(S.headYaw, yaw, turn), headRoll: 0.2 * sd * turn + (bad ? 0 : 0.1 * Math.sin(a.t * 9)), look: 1, eyeOpen: bad ? 1 : 0.4, earFlat: bad ? 0.95 : 0.05, twP: 1, lod: false, fog: 0, zoff: 0 });
+  C = Object.assign({}, S, { headYaw: lerp(S.headYaw, yaw, turn), headRoll: 0.2 * sd * turn + (bad ? 0 : 0.1 * Math.sin(a.t * 9)), look: 1, eyeOpen: bad ? 1 : 0.4, earFlat: bad ? 0.3 : 0.05, busa: 1, twP: 1, lod: false, fog: 0, zoff: 0 });
   const head = buildCat(S.phi), dir = V3(Math.sin(yaw), 0.1, Math.cos(yaw));      // dir: 顔が向いている向き。その先にカメラを置く
   cam.p = add(head, mul(dir, 44)); cam.f = norm(sub(add(head, V3(0, 0.5, 0)), cam.p)); cam.r = norm(cross(V3(0, 1, 0), cam.f)); cam.u = cross(cam.f, cam.r);
   cam.F = Hh * 0.4 * 1.45; cam.cx = W / 2 + (bad ? Math.sin(a.t * 70) * 6 * (1 - q) : 0); cam.cy = by + Hh * 0.025;
@@ -1443,7 +1480,7 @@ function drawReact() {
     }
   }
   ctx.globalAlpha = k; ctx.font = '900 ' + Math.round(W * 0.085) + 'px ' + f; ctx.lineWidth = W * 0.02; ctx.strokeStyle = '#15121c';
-  const cap2 = a.kind === 'mata' ? 'ふにゃ〜' : a.kind === 'over' ? 'あ。' : 'なにか?';
+  const cap2 = a.kind === 'mata' ? 'ふにゃ〜' : a.kind === 'over' ? 'あ。' : ['なにか?', 'べつに。', 'みてないよ', '…たべる?', 'きゅうりは、ちょっと'][Math.max(0, G.kyuri - 1) % 5];
   ctx.strokeText(cap2, W * 0.5 + sd * W * 0.22, by + Hh * 0.27); ctx.fillStyle = '#ffffff'; ctx.fillText(cap2, W * 0.5 + sd * W * 0.22, by + Hh * 0.27);
   ctx.globalAlpha = 1; ctx.textAlign = 'left';
 }
@@ -1494,6 +1531,10 @@ function drawItem(e, z) {                         // にぼし、またたび、
     ctx.fillStyle = fe([226, 232, 244], z); ctx.beginPath(); ctx.ellipse(q.x, q.y, 6.4 * s, 2.5 * s, -0.2, 0, TAU); ctx.fill();
     ctx.beginPath(); ctx.moveTo(q.x + 5 * s, q.y - 1 * s); ctx.lineTo(q.x + 9.4 * s, q.y - 4 * s); ctx.lineTo(q.x + 9 * s, q.y + 1.6 * s); ctx.closePath(); ctx.fill();
     if (f < 0.4) { ctx.fillStyle = '#20222c'; ctx.beginPath(); ctx.arc(q.x - 3.6 * s, q.y + 0.2 * s, 0.8 * s, 0, TAU); ctx.fill(); }
+  } else if (e.kind === 'kyuri') {                // きゅうり(拾うとダメ)。地面の近くに横たわり、むらさきにゆらめく。見た目は仮
+    glow(p, 24 + 5 * Math.sin(S.t * 9), '200,90,230', 0.5);
+    ctx.fillStyle = fe([52, 118, 58], z); ctx.beginPath(); ctx.ellipse(q.x, q.y, 10 * s, 2.9 * s, -0.1, 0, TAU); ctx.fill();
+    ctx.strokeStyle = fe([150, 204, 120], z); ctx.lineWidth = Math.max(0.8, 0.9 * s); ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(q.x - 6.5 * s, q.y - 0.4 * s); ctx.lineTo(q.x + 6 * s, q.y - 1.5 * s); ctx.stroke();
   } else if (e.kind === 'matatabi') {
     glow(p, 44 + 8 * Math.sin(S.t * 6), '160,255,150', 0.55);
     ctx.fillStyle = fe([96, 190, 96], z);
@@ -1507,6 +1548,7 @@ function drawItem(e, z) {                         // にぼし、またたび、
   }
 }
 function drawEntities() {
+  drawBestLine();
   for (const e of G.ents) {
     const z = e.d - S.scroll;
     if (z < -260 || z > 6400) continue;
@@ -1526,6 +1568,17 @@ function drawEntities() {
     else if (e.hit && e.kind !== 'tarp') drawObstacle(e, z);          // つぶれた箱・倒れた柵は地面の物なので、猫より先に描く
     else put(z, () => drawObstacle(e, z));
   }
+}
+// これまでの最長きょりの目じるし(道を横切る金色の線)。自分の記録と競えるように
+function drawBestLine() {
+  if (G.bestM < 30 || G.mode !== 'play' || G.passedBest) return;
+  const z = G.bestM * 100 - S.scroll;
+  if (z < -100 || z > 6000) return;
+  put(z, () => {
+    floorQ(-142, 142, z - 7, z + 7, fe([255, 214, 90], z, 0.85));
+    const q = proj(V3(0, 64, z));
+    if (q.z > 30) { ctx.textAlign = 'center'; ctx.font = '800 ' + Math.max(10, Math.round(13 * q.s)) + 'px -apple-system, "Hiragino Sans", sans-serif'; ctx.fillStyle = fe([255, 236, 150], z); ctx.fillText('これまでの最長', q.x, q.y); ctx.textAlign = 'left'; }
+  });
 }
 // 仲間の猫、離れていく猫、手前にある物を、奥から順に描く
 function drawFront() {
@@ -1556,19 +1609,23 @@ function drawHud() {
   ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 6; ctx.fillStyle = 'rgba(255,255,255,0.96)';
   ctx.font = '700 22px ' + f; ctx.fillText('仲間 ' + count() + '/' + HERD_MAX, 14, 32);
   ctx.font = '500 13px ' + f; ctx.fillText(meters() + ' m' + (G.shield ? '  鈴' : ''), 14, 52);
+  for (let i = 0; i < WALL_MAX; i++) {     // 壁キックの残り(丸の数)
+    const x = 21 + i * 18 + (G.noWall > 0 ? Math.sin(S.t * 60) * 2 * G.noWall : 0);
+    ctx.beginPath(); ctx.arc(x, 70, 6.5, 0, TAU);
+    if (i < G.wallN) { ctx.fillStyle = '#9fe8ff'; ctx.fill(); } else { ctx.strokeStyle = G.noWall > 0 ? '#ff8a7a' : 'rgba(255,255,255,0.55)'; ctx.lineWidth = 1.6; ctx.stroke(); }
+  }
+  ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.font = '500 11px ' + f; ctx.fillText('壁キック', 18 + WALL_MAX * 18, 74);
   ctx.textAlign = 'center';                // 得点(入った瞬間に大きく弾む)
   ctx.font = '800 ' + Math.round(30 * (1 + 0.22 * G.pop)) + 'px ' + f; ctx.fillStyle = G.fever > 0 ? '#ffd24a' : 'rgba(255,255,255,0.98)';
   ctx.fillText(String(Math.round(G.shown)), W / 2, 38);
   ctx.font = '700 13px ' + f; ctx.fillStyle = 'rgba(255,255,255,0.92)';
-  ctx.fillText('×' + mult().toFixed(1) + (G.fever > 0 ? '  ボーナス2倍' : '') + (G.combo >= 3 ? '   ' + G.combo + 'れんぞく' : ''), W / 2, 58);
   ctx.shadowBlur = 0; ctx.shadowColor = 'transparent';
-  const bw = Math.min(220, W * 0.52), bx = W / 2 - bw / 2, by = 68;      // またたびゲージ
+  const bw = Math.min(220, W * 0.52), bx = W / 2 - bw / 2, by = 52;      // またたびゲージ
   ctx.fillStyle = 'rgba(10,10,20,0.45)'; ctx.fillRect(bx - 2, by - 2, bw + 4, 12);
   const gr = ctx.createLinearGradient(bx, 0, bx + bw, 0); gr.addColorStop(0, '#7be07a'); gr.addColorStop(1, '#ffd24a');
   ctx.fillStyle = G.fever > 0 ? (Math.sin(S.t * 20) > 0 ? '#ffe98a' : '#ffc23a') : gr; ctx.fillRect(bx, by, bw * G.gauge / 100, 8);
   if (G.fever > 0) { ctx.font = '800 16px ' + f; ctx.fillStyle = '#ffd24a'; ctx.strokeStyle = 'rgba(20,16,30,0.8)'; ctx.lineWidth = 4; ctx.strokeText('まっしぐら!', W / 2, by + 30); ctx.fillText('まっしぐら!', W / 2, by + 30); }
   ctx.textAlign = 'left';
-  ctx.font = '500 11px ' + f; ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.fillText('毎秒 ' + Math.round(1 / Math.max(0.004, S.slowF)) + ' コマ', 10, Hh - 10);      // 動作の重さの確認用
   if (G.mode === 'over' && !G.auto && ov.hidden && G.overT > 0.25) {      // 結果の札が出る前でも、すぐやり直せることを知らせる
     ctx.textAlign = 'center'; ctx.font = '700 15px ' + f; ctx.fillStyle = 'rgba(255,255,255,0.95)'; ctx.shadowColor = 'rgba(0,0,0,0.7)'; ctx.shadowBlur = 5;
     ctx.fillText('たたくと、もう一度', W / 2, Hh - 40); ctx.shadowBlur = 0; ctx.shadowColor = 'transparent'; ctx.textAlign = 'left';
@@ -1607,10 +1664,10 @@ function bindCtl(refresh) {
   });
 }
 function howTo() {
-  return '<ul><li><b>左右へはじく</b>: 1回で、すぐにとなりの列へ(道は3列)</li><li><b>上へはじく</b>: ジャンプ。空中でもう一度で、回転して高く跳ぶ</li><li><b>下へはじく</b>: すべり込み(青い幕をくぐる)</li><li><b>左側か右側を、すばやく2回たたく</b>: その側の壁を蹴って、反対側へ大きく跳ぶ。壁の棚の猫も仲間になる</li><li>街の猫と同じ列を通ると仲間になる(9匹まで)</li><li>ぶつかると仲間の半分が離れる。1匹だけのときにぶつかると終わり</li></ul>';
+  return '<ul><li><b>左右へはじく</b>: となりの列へ(道は3列)</li><li><b>上へはじく</b>: ジャンプ(空中でもう一度で回転)</li><li><b>下へはじく</b>: すべり込み(青い幕をくぐる)</li><li><b>左側か右側を、すばやく2回たたく</b>: 壁キック。危ないときの緊急回避用。使えるのは左上の丸の数だけで、またたびを取ると2つ増える</li><li>街の猫と同じ列を通ると仲間になる(9匹まで)。ぶつかると半分が離れ、仲間がいないときにぶつかると終わり</li><li><b>きゅうり</b>(むらさきに光る)は拾わない。こっちを見る顔が出て、前が見えなくなる</li></ul>';
 }
 function titleBody() {
-  ovBody.innerHTML = howTo() + '<p class="small" style="margin:0 0 12px">パソコン: ←→で列を移る、↑かスペースでジャンプ、↓ですべり込み、AとDで左右の壁キック、Pで一時停止</p>';
+  ovBody.innerHTML = howTo() + '<p class="small" style="margin:0 0 12px">パソコン: ←→で列を移る、↑かスペースでジャンプ、↓ですべり込み、AとDで左右の壁キック、Pで一時停止</p>' + (loadRecs().length ? '<p class="lbl">これまでの記録(このスマホの中だけ)</p>' + recRows(loadRecs(), -1) : '') + '<p class="small" style="margin:8px 0 12px">版 ' + VER + '</p>';
   bindCtl(titleBody);
 }
 function showTitle() {
@@ -1621,16 +1678,23 @@ function showTitle() {
 }
 function showResult() {
   autoBtn.hidden = true;
-  ovTitle.textContent = G.newBest && G.best > 0 ? '新記録!' : 'おつかれさま';
-  ovBody.innerHTML = '<table><tr><td>進んだ距離</td><td>' + meters() + ' m</td></tr><tr><td>仲間にした猫</td><td>' + G.joined + ' 匹(いちばん多いとき ' + G.herdMax + ' 匹)</td></tr><tr><td>ギリギリ / 回転 / 壁キック</td><td>' + G.near + ' / ' + G.tricks + ' / ' + G.kicks + ' 回</td></tr></table><div class="small" style="margin:0">得点(これまでの最高 ' + G.best + ')</div><div class="big">' + score() + '</div><p class="small" style="margin:0 0 10px">画面のどこかをたたくと、すぐにもう一度</p>';
+  ovTitle.textContent = G.newBest ? '新記録!' : 'おつかれさま';
+  const rr = loadRecs();
+  ovBody.innerHTML = '<div class="big">' + score() + '</div><table><tr><td>進んだ距離</td><td>' + meters() + ' m</td></tr><tr><td>仲間にした猫</td><td>' + G.joined + ' 匹</td></tr></table>'
+    + (rr.length ? '<p class="lbl" style="margin-top:10px">これまでの記録(このスマホの中だけ)</p>' + recRows(rr, G.rank) : '')
+    + '<div class="row2" style="margin-top:12px"><button id="quitBtn" class="sub">やめる(題名へ)</button></div>';
+  document.getElementById('quitBtn').addEventListener('click', showTitle);
   goBtn.textContent = 'もう一度'; goAction = start; ov.classList.add('top'); ov.hidden = false; pauseBtn.hidden = true;
 }
 function pauseBody() {
   autoBtn.hidden = true;
-  ovBody.innerHTML = '<p class="small" style="margin:0 0 14px">いまの得点 ' + score() + ' / 仲間 ' + count() + ' 匹 / ' + meters() + ' m</p>' + ctrlRow() + '<div class="row2"><button id="sndBtn" class="sub">' + (AU.on ? '音: オン' : '音: オフ') + '</button><button id="retryBtn" class="sub">最初から</button></div>';
+  ovBody.innerHTML = '<p class="small" style="margin:0 0 14px">いまの得点 ' + score() + ' / 仲間 ' + count() + ' 匹 / ' + meters() + ' m</p>'
+    + '<div class="row2"><button id="sndBtn" class="sub">' + (AU.on ? '音: オン' : '音: オフ') + '</button><button id="retryBtn" class="sub">最初から</button></div>'
+    + '<div class="row2"><button id="quitBtn" class="sub">やめる(題名へ)</button></div>'
+    + '<p class="small" style="margin:0 0 12px">動作: 毎秒 ' + Math.round(1 / Math.max(0.004, S.slowF)) + ' コマ / 版 ' + VER + '</p>';
   document.getElementById('sndBtn').addEventListener('click', ev => { AU.on = !AU.on; ev.target.textContent = AU.on ? '音: オン' : '音: オフ'; });
   document.getElementById('retryBtn').addEventListener('click', start);
-  bindCtl(pauseBody);
+  document.getElementById('quitBtn').addEventListener('click', showTitle);      // 終了: 題名の画面へもどる
 }
 function showPause() {
   if (G.mode !== 'play' || G.paused || G.auto) return;
@@ -1740,7 +1804,7 @@ function makePilot(gp, opt) {
     const obs = g.ents.filter(e => e.h !== undefined && !e.hit && !e.pilotSkip && e.d + e.len - s.scroll > 0 && tta(e) < 1.2);
     if (opt.blunder && g.time > st.blunderT && !(g.fever > 0)) { const e = obs.find(o => tta(o) > 0.5); if (e) { e.pilotSkip = true; st.blunderT = g.time + 9 + rnd() * 8; } }
     const airborne = !!s.jp && s.jp.air && s.jp.land < 0;
-    const wallOk = sd => !!gp.swipe && !obs.some(o => (o.kind === 'bike' && o.side === sd) || o.kind === 'tarp' || (o.kind === 'barrier' && tta(o) > 0.55));   // その側の壁を蹴ってよいか
+    const wallOk = sd => !!gp.swipe && g.wallN > 0 && !obs.some(o => (o.kind === 'bike' && o.side === sd) || o.kind === 'tarp' || (o.kind === 'barrier' && tta(o) > 0.55));   // その側の壁を蹴ってよいか
     if (s.wk) {                            // 壁キックで跳んでいる間: 降りる列に物があれば、となりの列へ変える
       st.wait -= dt;
       if (gp.swipe && s.wk.ph === 'fly' && !s.wk.chain && st.wait <= 0) {
@@ -1752,6 +1816,11 @@ function makePilot(gp, opt) {
     }
     if (airborne && !s.jp.dj && st.spin && s.wy > 34) { st.spin = false; act('U'); return; }      // 空中でもう一度: 回転
     st.wait -= dt; if (st.wait > 0) return;
+    for (const o of g.ents) if (o.kind === 'kyuri' && !o.ptag) { o.ptag = 1; if (opt.blunder && rnd() < 0.5) o.pilotSkip = true; }      // 見せるときは、半分はわざと拾う
+    if (!(g.fever > 0) && !s.jp && !s.sl) {   // きゅうりは跳びこえる
+      const ky = g.ents.find(o => o.kind === 'kyuri' && !o.taken && !o.pilotSkip && Math.abs(o.x - cur * 60) < 28 && tta(o) > 0 && tta(o) < 0.3);
+      if (ky) { act('U'); st.wait = 0.1; return; }
+    }
     if (!(g.fever > 0)) {                  // まっしぐら中は、よけなくてよい
       if (gp.swipe && !s.jp && !s.sl && gp.count() < gp.HERD_MAX) {        // 壁の棚の猫が近い: その壁を蹴る
         const wc = g.ents.find(o => o.kind === 'wallcat' && !o.taken && tta(o) > 0.15 && tta(o) < 0.4);
@@ -1761,7 +1830,7 @@ function makePilot(gp, opt) {
       if (e) {
         const t = tta(e);
         if (e.kind === 'tarp') { if (t < 0.26 && !s.sl) { act('D'); st.wait = 0.2; } if (t < 0.5) return; }
-        else if (e.kind === 'barrier') { if (t < 0.3 && !s.jp) { const sd = rnd() < 0.5 ? -1 : 1; if (rnd() < (opt.blunder ? 0.7 : 0.35) && wallOk(sd) && !obs.some(o => o !== e)) { act(sd < 0 ? 'WL' : 'WR'); st.wait = 0.3; return; } act('U'); st.spin = rnd() < 0.4 && !obs.some(o => o !== e && tta(o) < t + 0.9); st.wait = 0.1; } if (t < 0.5) return; }
+        else if (e.kind === 'barrier') { if (t < 0.3 && !s.jp) { const sd = rnd() < 0.5 ? -1 : 1; if (g.wallN >= 2 && rnd() < (opt.blunder ? 0.7 : 0.35) && wallOk(sd) && !obs.some(o => o !== e)) { act(sd < 0 ? 'WL' : 'WR'); st.wait = 0.3; return; } act('U'); st.spin = rnd() < 0.4 && !obs.some(o => o !== e && tta(o) < t + 0.9); st.wait = 0.1; } if (t < 0.5) return; }
         else {
           if (e.pilotLate === undefined) e.pilotLate = rnd() < 0.3 ? 0.2 : 0.42;      // ときどき、わざと遅めによける
           const free = L => L >= -1 && L <= 1 && !obs.some(o => !full(o) && inLane(o, L) && tta(o) > -0.05 && tta(o) < t + 0.4);
@@ -1770,6 +1839,7 @@ function makePilot(gp, opt) {
           else if (t < 0.46) {
             const far = [cur - 2, cur + 2].filter(free)[0];
             if (far !== undefined && canMove) { act(far < cur ? 'L' : 'R'); st.wait = 0.1; return; }          // 2列先が空いている: まず真ん中の列へ
+            if (e.kind === 'bike' && !s.jp && t < 0.32) { const sd = [-1, 1].find(x => wallOk(x)); if (sd !== undefined) { act(sd < 0 ? 'WL' : 'WR'); st.wait = 0.3; return; } }      // 逃げ場がない: 壁キックで緊急回避
             if (!s.jp && t < (e.kind === 'stack' ? 0.4 : 0.3) && e.kind !== 'bike') { act('U'); st.spin = e.kind === 'stack'; st.wait = 0.05; return; }
           }
           if (t < 0.5) return;
@@ -1791,7 +1861,7 @@ function selfTest() {
   const out = [];
   G.testing = true; G.auto = false;        // テスト中は音ときらめきを出さない
   const sim = (sec, each) => { const n = Math.round(sec * 60); for (let i = 0; i < n; i++) { if (each) each(); step(1 / 60); } };
-  const fresh = () => { reset(7, { spawn: false, fixedV: 0.6 }); S.v = 0.6; S.g = gaitAt(0.6); lastTap = null; gs = null; };
+  const fresh = () => { reset(7, { spawn: false, fixedV: 0.6 }); S.v = 0.6; S.g = gaitAt(0.6); lastTap = null; gs = null; G.wallN = 3; };
   const tap = fx => { ev('pointerdown', fx, 0.6); ev('pointerup', fx, 0.6); }, tap2 = fx => { tap(fx); tap(fx); };
   const give = n => { for (let i = 0; i < n; i++) join({ kind: 'stray', x: 0, d: S.scroll, col: COATS[1] }); sim(1.2); G.gauge = 0; G.bonus = 0; };
   const finite = () => [S.X, S.wy, S.rho, S.spin, S.v, S.phi, S.scroll, S.lead, S.lean, S.camX, G.gauge, G.bonus, ...S.fx, ...S.tail].concat(...G.herd.map(f => [f.wx, f.wyb, f.zoff, f.ox])).every(Number.isFinite);
@@ -1816,7 +1886,9 @@ function selfTest() {
   T('すべり込みの途中でも、上へはじくと跳べる', () => { fresh(); sim(0.5); slide(); sim(0.2); pressJump(); sim(0.2); return [!S.sl && S.wy > 0, '高さ ' + S.wy.toFixed(0) + 'cm']; });
   T('空中で下へはじくと、急降下して、そのまますべり込む', () => { fresh(); sim(0.5); jump(); sim(0.25); const h = S.wy; pressSlide(); let slid = false; sim(0.6, () => { slid = slid || !!S.sl; }); return [h > 20 && slid, 'はじいた高さ ' + h.toFixed(0) + 'cm、すべり込んだ ' + slid]; });
 
-  // --- 壁キック(2回たたく式) ---
+  // --- 壁キック(2回たたく式、回数制) ---
+  T('始まったときの壁キックは1回ぶん。回数がないと出ない。1回蹴ると1つ減る', () => { reset(3, { spawn: false, fixedV: 0.6 }); const n0 = G.wallN; sim(0.5); swipe('WR'); sim(2.5); const k1 = G.kicks, n1 = G.wallN; swipe('WL'); sim(1); return [n0 === 1 && k1 === 1 && n1 === 0 && G.kicks === 1 && !S.wk && G.noWall >= 0, '始まり ' + n0 + '回ぶん、1回蹴った後 ' + n1 + '回ぶん、回数なしで出た数 ' + (G.kicks - k1)]; });
+  T('続けて蹴ると、蹴った数だけ回数が減る', () => { fresh(); G.wallN = 2; sim(0.5); swipe('WR'); let done = false; sim(3, () => { if (!done && S.wk && S.wk.ph === 'fly' && S.wk.t > 0.1) { done = true; swipe('WL'); } }); return [G.kicks === 2 && G.wallN === 0, '壁キック ' + G.kicks + '回、残り ' + G.wallN]; });
   T('右側をすばやく2回たたくと、0.25秒以内に右の壁を蹴って、左の列へ大きく跳ぶ', () => { fresh(); sim(0.5); tap2(0.8); let t = 0, tk = -1, top = 0; sim(2.5, () => { if (tk < 0 && G.kicks === 1) tk = t; t += 1 / 60; top = Math.max(top, S.wy); }); return [G.kicks === 1 && tk > 0 && tk <= 0.25 && S.wk === null && S.X === -60 && top > 70 && G.mode === 'play', '蹴るまで ' + tk.toFixed(2) + '秒、いちばん高い所 ' + Math.round(top) + 'cm、降りた位置 ' + S.X + 'cm']; });
   T('1回たたいただけでは、何も起きない', () => { fresh(); sim(0.5); tap(0.8); sim(1); return [!S.wk && !S.jp && G.kicks === 0 && S.X === 0, '壁キック ' + G.kicks + '回、位置 ' + S.X + 'cm']; });
   T('左と右を1回ずつたたいても、壁キックにならない', () => { fresh(); sim(0.5); tap(0.2); tap(0.8); sim(1); return [!S.wk && !S.jp && G.kicks === 0, '壁キック ' + G.kicks + '回']; });
@@ -1851,8 +1923,11 @@ function selfTest() {
 
   // --- アイテム、まっしぐら、反応 ---
   T('にぼしを続けて取ると、点が増えていく', () => { fresh(); fishLine(0, 600, 5); let top = 0; sim(5.5, () => { top = Math.max(top, G.combo); }); return [G.bonus === 12 + 14 + 16 + 18 + 20 && top === 5 && G.combo === 0, 'ボーナス ' + G.bonus + '、れんぞく最大 ' + top]; });
-  T('またたびを取ると、画面いっぱいの反応が出て、まっしぐらになって箱を吹き飛ばす', () => { fresh(); item('matatabi', 0, 500, 20); box(0, 1100, true); barrier(1700); let fev = false, re = false, looked = false; sim(7, () => { fev = fev || G.fever > 0; re = re || (G.react && G.react.kind === 'mata'); looked = looked || S.look > 0.5; }); return [fev && re && looked && G.mode === 'play' && G.hits === 0 && G.bonus >= 120, G.mode + '、反応が出た ' + !!re + '、こちらを見た ' + looked + '、ボーナス ' + G.bonus]; });
-  T('ぶつかると、画面いっぱいの反応が出て、猫がこちらを見る', () => { fresh(); give(4); box(0, S.scroll + 700, false); let re = false, looked = false; sim(5, () => { re = re || (G.react && G.react.kind === 'hit'); looked = looked || S.look > 0.5; }); return [re && looked && G.react === null && G.mode === 'play', '反応が出た ' + !!re + '、こちらを見た ' + looked]; });
+  T('またたびを取ると、まっしぐらになって箱を吹き飛ばし、壁キックの回数が2つ増える(3つまで)', () => { fresh(); G.wallN = 0; item('matatabi', 0, 500, 20); box(0, 1100, true); barrier(1700); let fev = false, re = false; sim(7, () => { fev = fev || G.fever > 0; re = re || !!G.react; }); const a = G.wallN; item('matatabi', 0, S.scroll + 500, 20); sim(4); return [fev && !re && G.mode === 'play' && G.hits === 0 && G.bonus >= 120 && a === 2 && G.wallN === 3, G.mode + '、画面いっぱいの顔は出ない ' + !re + '、回数 0→' + a + '→' + G.wallN + '、ボーナス ' + G.bonus]; });
+  T('ぶつかると、仲間の半分が離れて、猫がこちらを振り向く(画面いっぱいの顔は出ない)', () => { fresh(); give(4); box(0, S.scroll + 700, false); let re = false, looked = false; sim(5, () => { re = re || !!G.react; looked = looked || S.look > 0.5; }); return [!re && looked && count() === 2 && G.mode === 'play', '画面いっぱいの顔は出ない ' + !re + '、振り向いた ' + looked + '、仲間 ' + count()]; });
+  T('きゅうりを拾うと、画面いっぱいにこっちを見る顔が出る。その間も遊びは止まらない', () => { fresh(); item('kyuri', 0, 500, 6); let re = false, s0 = 0, moved = 0, dur = 0; sim(4, () => { if (G.react && G.react.kind === 'kyuri') { if (!re) { re = true; s0 = S.scroll; } moved = S.scroll - s0; dur += 1 / 60; } }); return [re && G.kyuri === 1 && moved > 300 && dur > 1.4 && G.react === null && G.mode === 'play' && count() === 0, '顔が出た ' + re + '、出ていた時間 ' + dur.toFixed(1) + '秒、その間に進んだ ' + Math.round(moved) + 'cm']; });
+  T('きゅうりは、となりの列へよけるか、跳びこえれば拾わない', () => { fresh(); item('kyuri', 0, 500, 6); item('kyuri', 0, 1400, 6); laneFlick(1); let back = false, j = false; sim(7, () => { if (!back && S.scroll > 540) { back = true; laneFlick(-1); } const ez = 1400 - S.scroll; if (!j && ez < 130 && ez > 80) { j = true; jump(); } }); return [G.kyuri === 0 && back && j && !G.react, '拾った数 ' + G.kyuri]; });
+  T('まっしぐら中は、きゅうりを拾っても顔は出ない', () => { fresh(); item('matatabi', 0, 500, 20); item('kyuri', 0, 900, 6); let re = false; sim(4, () => { re = re || !!G.react; }); return [!re && G.kyuri === 0, '顔が出た ' + re]; });
   T('まっしぐらは時間がたつと終わる', () => { fresh(); item('matatabi', 0, 500, 20); sim(11); return [G.fever === 0 && S.boost === 1 && G.gauge === 0, 'まっしぐら残り ' + G.fever]; });
   T('ゲージがいっぱいになると、まっしぐらになる', () => { fresh(); G.gauge = 98; stray(0, 600); sim(3); return [G.fever > 0, 'まっしぐら残り ' + G.fever.toFixed(1) + '秒']; });
   T('鈴を持っていると、1回だけ当たっても平気', () => { fresh(); item('bell', 0, 500, 18); box(0, 1000, false); box(0, 1900, false); let had = false; sim(4.2, () => { had = had || G.shield; }); const mid = G.mode; sim(5); return [had && mid === 'play' && G.mode === 'over', '1回目 ' + mid + '、2回目 ' + G.mode]; });
@@ -1861,9 +1936,12 @@ function selfTest() {
   T('一時停止の間は進まない', () => { fresh(); sim(1); G.paused = true; const a = S.scroll, t = G.time; sim(2); const stopped = S.scroll === a && G.time === t; G.paused = false; sim(1); return [stopped && S.scroll > a, '止まった ' + stopped]; });
   T('仲間の数と、ボーナスで得点が決まる', () => { fresh(); give(5); G.bonus = 40; const ok = Math.abs(mult() - 1.5) < 1e-9 && score() === Math.round(Math.floor(S.scroll / 100) * 1.5) + 5 + 40; return [ok, '倍率 ' + mult().toFixed(1) + '、得点 ' + score()]; });
   T('終わると結果が出て、もう一度始められる', () => { fresh(); box(0, 700, false); sim(8); const a = G.mode; start(); sim(1); return [a === 'over' && G.mode === 'play' && S.scroll < 500, a + ' → ' + G.mode]; });
-  T('結果には、仲間にした合計と、いちばん多かったときの数が残る(終わるときは必ず0匹なので)', () => { fresh(); give(5); box(0, S.scroll + 700, false); box(0, S.scroll + 1500, false); box(0, S.scroll + 2300, false); box(0, S.scroll + 3100, false); sim(20); return [G.mode === 'over' && count() === 0 && G.joined === 5 && G.herdMax === 5, G.mode + '、終わったときの仲間 ' + count() + '匹、仲間にした合計 ' + G.joined + '匹、いちばん多いとき ' + G.herdMax + '匹']; });
+  T('結果には、仲間にした合計が残る(終わるときは必ず0匹なので)', () => { fresh(); give(5); box(0, S.scroll + 700, false); box(0, S.scroll + 1500, false); box(0, S.scroll + 2300, false); box(0, S.scroll + 3100, false); sim(20); return [G.mode === 'over' && count() === 0 && G.joined === 5 && G.herdMax === 5, G.mode + '、終わったときの仲間 ' + count() + '匹、仲間にした合計 ' + G.joined + '匹、いちばん多いとき ' + G.herdMax + '匹']; });
   T('結果の札は、毛づくろいが始まって1秒たってから出る', () => [RESULT_AT - GROOM_AT >= 1, '毛づくろい ' + GROOM_AT + '秒後、結果の札 ' + RESULT_AT + '秒後']);
   T('最初の街の猫の手前に、同じ列のにぼしが並ぶ(たどると猫に会える)', () => { let ok = 0; const bad = []; for (let sd = 1; sd <= 10; sd++) { reset(sd); step(1 / 60); const c = G.ents.filter(e => e.kind === 'stray').sort((a, b) => a.d - b.d)[0]; const n = c ? G.ents.filter(e => e.kind === 'fish' && e.x === c.x && e.d < c.d && e.d > c.d - 400).length : 0; if (n >= 4) ok++; else bad.push(sd); } return [ok === 10, '10通りのうち ' + ok + '通りで、猫と同じ列の手前ににぼしが4個以上']; });
+  T('記録は、点の高い順に上位5回が残る', () => { let keep = null, ok = false, detail = 'このブラウザでは保存できない'; try { keep = localStorage.getItem(REC_KEY); localStorage.removeItem(REC_KEY); let rank = -2; [300, 900, 100, 700, 500, 800, 200].forEach((v, i) => { const r = addRec({ s: v, m: v / 10, c: 1, d: '1/' + (i + 1) }); if (v === 800) rank = r; }); const a = loadRecs().map(r => r.s); ok = a.join(',') === '900,800,700,500,300' && rank === 1; detail = '残った記録 ' + a.join('、') + '。800点は ' + (rank + 1) + '位'; if (keep === null) localStorage.removeItem(REC_KEY); else localStorage.setItem(REC_KEY, keep); } catch (err) { detail = '例外: ' + err.message; } return [ok, detail]; });
+  T('画面の文字は、一度に1つだけ出る(重ならない)', () => { fresh(); addFx('あ', null, '#fff', 1); addFx('い', null, '#fff', 1); const one = G.fx.length === 1 && G.fx[0].txt === 'い'; addFx('大きな知らせ', null, '#fff', 1.7); addFx('小さな知らせ', null, '#fff', 1); return [one && G.fx.length === 1 && G.fx[0].txt === '大きな知らせ', '出ている文字の数 ' + G.fx.length + '(' + G.fx[0].txt + ')']; });
+  T('一時停止の画面の「やめる」で、題名の画面へもどれる', () => { fresh(); sim(1); showPause(); const b = document.getElementById('quitBtn'), has = !!b; if (b) b.click(); const ok = has && G.mode === 'title' && !G.paused && !ov.hidden; return [ok, 'ボタンがある ' + has + '、押した後 ' + G.mode]; });
   T('最高記録が、閉じても残る所に保存される', () => { const old = loadBest(), ok = saveBest(12345), got = loadBest(); saveBest(old); return [ok && got === 12345, ok ? '保存して読み戻した値 ' + got : 'このブラウザでは保存できない']; });
 
   // --- 合格の条件(方向性レビューで決めた数字) ---
@@ -1893,7 +1971,7 @@ function selfTest() {
 }
 
 const SELF = { G, S, swipe, jump, slide, laneFlick, count, HERD_MAX };
-window.gameProto = { G, S, AU, WK, reset, step, start, startAuto, jump, slide, swipe, wallGo, wallcat, pressJump, pressSlide, laneFlick, makePilot, react, selfTest, renderMs, showTitle, showPause, resume, stray, box, bike, barrier, tarp, item, fishLine, join, count, mult, score, slotOf, HERD_MAX };
+window.gameProto = { G, S, AU, WK, VER, loadRecs, addRec, addFx, WALL_MAX, reset, step, start, startAuto, jump, slide, swipe, wallGo, wallcat, pressJump, pressSlide, laneFlick, makePilot, react, selfTest, renderMs, showTitle, showPause, resume, stray, box, bike, barrier, tarp, item, fishLine, join, count, mult, score, slotOf, HERD_MAX };
 window.catProto = { S, pose, gaitAt, selfCheck, smoothCheck, update };   // 猫の動きの確認用
 showTitle(); resize();
 { const m = /[?&]auto=(pilot|idle|1)/.exec(location.search); if (m) startAuto(m[1] === 'idle' ? 'idle' : 'pilot'); }   // 住所の最後に ?auto=1 を付けると、最初からおまかせで動く
