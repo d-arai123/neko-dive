@@ -855,11 +855,11 @@ function addHead(H, Hn, head) {
     const ec = mul(add(add(e[0], e[1]), e[2]), 1 / 3);
     prims.push({ t: 1, pts: e.map(H), c: curBody });                                                    // 耳
     prims.push({ t: 6, pts: e.map(q => H(add(mix(q, ec, 0.42), V3(0, -0.3, 0.5)))), n: fwd });         // 耳の内側
-    prims.push({ t: 2, a: H(V3(sd * 2.6, 0.58, 4.85)), n: Hn(norm(V3(sd * 1.5, 0.3, 4.6))), r: 1.75, op: C.eyeOpen, lk: C.look, lid: C.busa ? 0.44 : 0, c: curBody });   // 目
+    prims.push({ t: 2, a: H(V3(sd * 2.6, 0.58, 4.85)), n: Hn(norm(V3(sd * 1.5, 0.3, 4.6))), r: 1.75, op: C.eyeOpen, lk: C.look, lid: C.busa ? (C.doya ? 0.6 : 0.44) : 0, c: curBody });   // 目(どや顔は、もっと細める)
     if (!C.lod) for (let w = 0; w < 3; w++) prims.push({ t: 3, a: H(V3(sd * 1.8, -1.6, 5.4)), b: H(V3(sd * 8.6, -0.3 - w * 1.25, 3.4)), n: fwd });
   }
   prims.push({ t: 4, a: H(V3(0, -0.75, 6.0)), n: fwd, r: 0.8 });                                       // 鼻
-  if (!C.lod) prims.push({ t: 7, n: fwd, flat: !!C.busa, pts: [V3(0, -1.5, 6.05), V3(-0.75, -2.8, 5.9), V3(-1.65, -2.2, 5.5), V3(0.75, -2.8, 5.9), V3(1.65, -2.2, 5.5)].map(H) });   // 口
+  if (!C.lod) prims.push({ t: 7, n: fwd, flat: !!C.busa && !C.doya, pts: [V3(0, -1.5, 6.05), V3(-0.75, -2.8, 5.9), V3(-1.65, -2.2, 5.5), V3(0.75, -2.8, 5.9), V3(1.65, -2.2, 5.5)].map(H) });   // 口
 }
 
 // 走っている猫の部品を並べる(歩みの進み具合 phi のときの姿)。戻り値は頭の位置
@@ -1070,8 +1070,9 @@ const G = { mode: 'title', time: 0, herd: [], gone: [], ents: [], hist: [], extr
 const MAXH = 18;                          // 画面に描く仲間の上限(これを超えた分は数だけ数える)
 const LANES = [-60, 0, 60];               // 道は3列。物も猫も、この3つの位置だけに置く
 const HERD_MAX = 9, BUF = 0.15;           // 仲間の上限、先行受付の長さ(秒)
+const WAVE_FIRST = 35, WAVE_ROWS = 6;     // きゅうりの大群: 最初に来るまでの秒数、列の数
 const WALL_MAX = 3, WALL_START = 1;       // 壁キックの回数: ためられる上限、始まったときの数(またたびで2つ増える)
-const BUILD = 'e2f435', VER = BUILD.indexOf('%%') === 0 ? '手元' : BUILD;      // 公開用に作るとき、版の番号に置きかわる(「変わった?」を題名の画面で確かめられるように)
+const BUILD = '11d2be', VER = BUILD.indexOf('%%') === 0 ? '手元' : BUILD;      // 公開用に作るとき、版の番号に置きかわる(「変わった?」を題名の画面で確かめられるように)
 const REC_KEY = 'nekoRecords';            // 記録(上位5回)。このスマホの中だけに残る
 const loadRecs = () => { try { const a = JSON.parse(localStorage.getItem(REC_KEY) || '[]'); return Array.isArray(a) ? a.filter(r => r && Number.isFinite(r.s)).slice(0, 5) : []; } catch (err) { return []; } };
 function addRec(r) {                       // 記録を足して、上位5回だけ残す。戻り値は今回の順位(0が1位。入らなければ-1)
@@ -1103,6 +1104,7 @@ function reset(seed, opt) {
     wy: 0, rho: 0, air: 0, airPh: 0, crouch: 0, look: 0, lookT: 0, headYaw: 0, headRoll: 0, wjCool: false, wjB: 0, herdB: 0, camX: 0, rush: 0,
     keyDir: 0, drag: false, held: false, shx: 0, shy: 0, camA: 0, slow: false });
   G.react = null; G.lastIn = null; G.herdMax = 0; S.bj = 0; S.bs = 0; S.dashK = 0;
+  G.waves = []; G.nextWave = WAVE_FIRST; G.dodged = 0;
   G.wallN = WALL_START; G.noWall = 0; G.kyuri = 0; G.nextMile = 500; G.rank = -1; G.passedBest = false;
   G.bestM = G.testing || G.auto || G.mode !== 'play' ? 0 : Math.max(0, ...loadRecs().map(r => r.m || 0));      // これまでの最長きょり(道の上に目じるしを出す)
   S.g = gaitAt(S.v);
@@ -1205,6 +1207,37 @@ const item = (kind, x, d, y) => addEnt({ kind, x, d, y: y === undefined ? 16 : y
 const fishLine = (x, d, n, gap) => { for (let i = 0; i < n; i++) item('fish', x, d + i * (gap || 60)); };
 const fishArc = (x, d, top) => { for (let i = -3; i <= 3; i++) item('fish', x, d + i * 46, 16 + (top - 16) * (1 - i * i / 9)); };   // 跳ぶ道すじに沿って並べる
 
+// きゅうりの大群(中盤の山場): きゅうりが道いっぱいに何列も並ぶ。拾わずに通れるのは、列ごとに1つの列だけ(にぼしが目じるし)。
+// 通れる列は、となりへ1つずつしか動かない。ふさがった列は、低い所と高い所の両方にきゅうりがあるので、ふつうのジャンプではよけられない
+function spawnWave(d0) {
+  const r = G.rnd, gap = Math.max(320, S.g.V * 0.5), rows = [];
+  let o = Math.floor(r() * 3);
+  for (let i = 0; i < WAVE_ROWS; i++) {
+    if (i && r() < 0.75) o = o === 1 ? (r() < 0.5 ? 0 : 2) : 1;      // 4回に3回は、通れる列がとなりへ動く(同じ列を走るだけにならないように)
+    const d = d0 + i * gap;
+    for (let L = 0; L < 3; L++) {
+      if (L === o) { fishLine(LANES[L], d - 40, 2, 80); continue; }
+      for (const y of [6, 58]) { const e = item('kyuri', LANES[L], d, y); e.wave = true; e.x0 = e.x - 22; e.x1 = e.x + 22; e.len = 30; }
+    }
+    rows.push({ d, open: o });
+  }
+  const w = { d0, d1: d0 + (WAVE_ROWS - 1) * gap, rows, k0: -1, ann: false, done: false };
+  G.waves.push(w);
+  return w;
+}
+// 大群の知らせと、ぜんぶよけたときのごほうび
+function updateWaves() {
+  for (const w of G.waves) {
+    if (w.done) continue;
+    if (!w.ann && w.d0 - S.scroll < S.g.V * S.boost * 1.4) { w.ann = true; addFx('きゅうりの大群!', null, '#d9a0ff', 1.7); sfx('kyuri'); G.flash = Math.max(G.flash, 0.45); }
+    if (w.k0 < 0 && S.scroll > w.d0 - 150) w.k0 = G.kyuri;
+    if (S.scroll > w.d1 + 120) {
+      w.done = true;
+      if (w.k0 >= 0 && G.kyuri === w.k0) { G.dodged++; reward(300, 'ぜんぶ よけた!', null, '#9fffa8', 1.7); react('doya'); sfx('fever'); burst(V3(S.X, 24, 15), 24, [160, 255, 170], 240); }
+    }
+  }
+  if (G.waves.length > 3) G.waves = G.waves.filter(w => !w.done);
+}
 // 進む先に、決まった間隔で物を置いていく
 function spawn() {
   while (G.spawn && G.nextD < S.scroll + 7000) {
@@ -1212,6 +1245,7 @@ function spawn() {
     const other = x => x === 0 ? side() * 60 : (r() < 0.5 ? 0 : -x);           // x とは別の列
     // 最初の30秒ほどは、左右とジャンプだけで進める物を順に出す。6つ目で必ずまたたびが出る。すべり込みが要る幕は、その後から
     const first = [10, 0, 1, 3, 0, 8, 2, 4, 12], rest = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12];
+    if (G.time >= G.nextWave && n >= first.length) { const w = spawnWave(d + 300); G.nextWave = G.time + 45 + r() * 20; G.nextD = w.d1 + 700; continue; }      // ときどき、きゅうりの大群
     const pick = n < first.length ? first[n] : (n % 14 === 13 ? 8 : rest[Math.floor(r() * rest.length)]);
     if (pick === 0) { const k = 1 + Math.floor(r() * 2), x = n < first.length ? side() * 60 : lane(); /* 最初のうちは、街の猫は必ずとなりの列にいる(動かないと仲間にならない) */ for (let i = 0; i < k; i++) stray(x, d + i * 110); if (n < first.length) fishLine(x, d - 330, 5); else fishLine(other(x), d, 5); }   // 最初のうちは、にぼしをたどると猫に会える
     else if (pick === 1) { const x = n < first.length ? 0 : lane(), tall = n >= first.length && r() < 0.35, o = other(x); box(x, d, tall); fishLine(o, d - 160, 4); if (r() < 0.7) stray(o, d + 160); }
@@ -1384,6 +1418,7 @@ function step(dtReal) {
   if (G.mode === 'play') {
     spawn(); collide(dt);
     if (meters() >= G.nextMile) { addFx(G.nextMile + 'm', null, '#ffffff', 1.3); G.nextMile += 500; sfx('mile'); G.pop = 1; }
+    updateWaves();
     if (G.bestM >= 30 && !G.passedBest && meters() >= G.bestM) { G.passedBest = true; addFx('最長きょり こえた!', null, '#ffd24a', 1.6); sfx('fever'); burst(V3(S.X, 24, 15), 24, [255, 214, 90], 240); G.flash = 0.6; }
   }
   updateHerd(dt); updateFx(dt);
@@ -1425,12 +1460,33 @@ function drawFx() {
 
 // ---- 画面いっぱいの反応(またたびを取った、ぶつかった、ギリギリ)。見た目は仮で、最終の見た目はCodexが決める ----
 function react(kind, side) {
-  const dur = { hit: 0.8, over: 0.55, mata: 1.0, near: 0.4, kyuri: 1.6 }[kind];
+  const dur = { hit: 0.8, over: 0.55, mata: 1.0, near: 0.4, kyuri: 1.6, doya: 1.8 }[kind];
   G.react = { kind, t: 0, dur, side: side || (S.camX >= S.X ? 1 : -1) };
   if (kind !== 'near') lookBack(G.react.side, dur + 0.45);
 }
+// どや顔: 画面の右上の丸い窓に、こっちを見る顔を大きく出す(小さいので、遊びのじゃまをしない)。見た目は仮
+function drawWipe(a) {
+  const q = a.t / a.dur, k = ease(clamp(Math.min(q / 0.1, (1 - q) / 0.15), 0, 1)), R = Math.min(W, Hh) * 0.17 * k, cx = W - Math.min(W, Hh) * 0.17 - 14, cy = Hh * 0.27 + 30 + Math.min(W, Hh) * 0.17, sd = a.side;      // 文字の知らせの下に出す(重ならないように)
+  if (R < 4) return;
+  ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.fillStyle = '#ffe9a8'; ctx.fill(); ctx.lineWidth = 5; ctx.strokeStyle = '#15121c'; ctx.stroke(); ctx.clip();
+  const keep = { p: cam.p, r: cam.r, u: cam.u, f: cam.f, F: cam.F, cx: cam.cx, cy: cam.cy };
+  const turn = ease(Math.min(1, a.t / 0.16)), yaw = 2.65 * sd;
+  C = Object.assign({}, S, { headYaw: lerp(S.headYaw, yaw, turn), headRoll: -0.22 * sd * turn, look: 1, eyeOpen: 1, earFlat: 0, busa: 1, doya: 1, twP: 1, lod: false, fog: 0, zoff: 0 });
+  const head = buildCat(S.phi), dir = V3(Math.sin(yaw), 0.1, Math.cos(yaw));
+  cam.p = add(head, mul(dir, 44)); cam.f = norm(sub(add(head, V3(0, 0.5, 0)), cam.p)); cam.r = norm(cross(V3(0, 1, 0), cam.f)); cam.u = cross(cam.f, cam.r);
+  cam.F = R * 4.4; cam.cx = cx; cam.cy = cy + R * 0.14;
+  buildCat(S.phi);
+  for (let i = prims.length - 1; i >= 0; i--) { const o = prims[i], pts = o.pts || (o.b ? [o.a, o.b] : [o.a]); if (pts.some(p => toCam(p).z < 15)) prims.splice(i, 1); }
+  paintCat(head);
+  Object.assign(cam, keep); C = S;
+  ctx.restore();
+  ctx.globalAlpha = k; ctx.textAlign = 'center'; ctx.lineJoin = 'round'; ctx.font = '900 ' + Math.round(Math.min(W, Hh) * 0.055) + 'px -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif';
+  ctx.lineWidth = 5; ctx.strokeStyle = '#15121c'; ctx.strokeText('ふふん', cx, cy + R + 22); ctx.fillStyle = '#ffffff'; ctx.fillText('ふふん', cx, cy + R + 22);
+  ctx.globalAlpha = 1; ctx.textAlign = 'left';
+}
 function drawReact() {
   const a = G.react; if (!a) return;
+  if (a.kind === 'doya') { drawWipe(a); return; }
   const q = a.t / a.dur, k = ease(clamp(Math.min(q / 0.1, (1 - q) / 0.16), 0, 1)), f = '-apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif', sd = a.side;
   const bad = a.kind === 'hit' || a.kind === 'over' || a.kind === 'kyuri';
   ctx.textAlign = 'center'; ctx.lineJoin = 'round';
@@ -1801,7 +1857,7 @@ function makePilot(gp, opt) {
     const tta = e => (e.d - s.scroll - 36) / V;                       // 鼻先が物に届くまでの秒数
     const inLane = (e, L) => L * 60 + 8 > e.x0 && L * 60 - 8 < e.x1;
     const full = e => e.kind === 'barrier' || e.kind === 'tarp';
-    const obs = g.ents.filter(e => e.h !== undefined && !e.hit && !e.pilotSkip && e.d + e.len - s.scroll > 0 && tta(e) < 1.2);
+    const obs = g.ents.filter(e => (e.h !== undefined || (e.wave && !e.taken)) && !e.hit && !e.pilotSkip && e.d + e.len - s.scroll > 0 && tta(e) < 1.2);
     if (opt.blunder && g.time > st.blunderT && !(g.fever > 0)) { const e = obs.find(o => tta(o) > 0.5); if (e) { e.pilotSkip = true; st.blunderT = g.time + 9 + rnd() * 8; } }
     const airborne = !!s.jp && s.jp.air && s.jp.land < 0;
     const wallOk = sd => !!gp.swipe && g.wallN > 0 && !obs.some(o => (o.kind === 'bike' && o.side === sd) || o.kind === 'tarp' || (o.kind === 'barrier' && tta(o) > 0.55));   // その側の壁を蹴ってよいか
@@ -1816,9 +1872,9 @@ function makePilot(gp, opt) {
     }
     if (airborne && !s.jp.dj && st.spin && s.wy > 34) { st.spin = false; act('U'); return; }      // 空中でもう一度: 回転
     st.wait -= dt; if (st.wait > 0) return;
-    for (const o of g.ents) if (o.kind === 'kyuri' && !o.ptag) { o.ptag = 1; if (opt.blunder && rnd() < 0.5) o.pilotSkip = true; }      // 見せるときは、半分はわざと拾う
+    for (const o of g.ents) if (o.kind === 'kyuri' && !o.wave && !o.ptag) { o.ptag = 1; if (opt.blunder && rnd() < 0.5) o.pilotSkip = true; }      // 見せるときは、半分はわざと拾う
     if (!(g.fever > 0) && !s.jp && !s.sl) {   // きゅうりは跳びこえる
-      const ky = g.ents.find(o => o.kind === 'kyuri' && !o.taken && !o.pilotSkip && Math.abs(o.x - cur * 60) < 28 && tta(o) > 0 && tta(o) < 0.3);
+      const ky = g.ents.find(o => o.kind === 'kyuri' && !o.wave && !o.taken && !o.pilotSkip && Math.abs(o.x - cur * 60) < 28 && tta(o) > 0 && tta(o) < 0.3);
       if (ky) { act('U'); st.wait = 0.1; return; }
     }
     if (!(g.fever > 0)) {                  // まっしぐら中は、よけなくてよい
@@ -1840,7 +1896,7 @@ function makePilot(gp, opt) {
             const far = [cur - 2, cur + 2].filter(free)[0];
             if (far !== undefined && canMove) { act(far < cur ? 'L' : 'R'); st.wait = 0.1; return; }          // 2列先が空いている: まず真ん中の列へ
             if (e.kind === 'bike' && !s.jp && t < 0.32) { const sd = [-1, 1].find(x => wallOk(x)); if (sd !== undefined) { act(sd < 0 ? 'WL' : 'WR'); st.wait = 0.3; return; } }      // 逃げ場がない: 壁キックで緊急回避
-            if (!s.jp && t < (e.kind === 'stack' ? 0.4 : 0.3) && e.kind !== 'bike') { act('U'); st.spin = e.kind === 'stack'; st.wait = 0.05; return; }
+            if (!s.jp && t < (e.kind === 'stack' ? 0.4 : 0.3) && e.kind !== 'bike' && e.kind !== 'kyuri') { act('U'); st.spin = e.kind === 'stack'; st.wait = 0.05; return; }
           }
           if (t < 0.5) return;
         }
@@ -1932,6 +1988,15 @@ function selfTest() {
   T('ゲージがいっぱいになると、まっしぐらになる', () => { fresh(); G.gauge = 98; stray(0, 600); sim(3); return [G.fever > 0, 'まっしぐら残り ' + G.fever.toFixed(1) + '秒']; });
   T('鈴を持っていると、1回だけ当たっても平気', () => { fresh(); item('bell', 0, 500, 18); box(0, 1000, false); box(0, 1900, false); let had = false; sim(4.2, () => { had = had || G.shield; }); const mid = G.mode; sim(5); return [had && mid === 'play' && G.mode === 'over', '1回目 ' + mid + '、2回目 ' + G.mode]; });
 
+  // --- きゅうりの大群(中盤の山場) ---
+  const follow = w => () => { const row = w.rows.find(rw => rw.d - S.scroll > -20); if (!row) return; const want = row.open - 1, cur = Math.round(S.txRaw / 60); if (row.d - S.scroll < S.g.V * 0.45 && want !== cur) laneFlick(want > cur ? 1 : -1); };
+  T('きゅうりの大群は、どの列も通れる所が1つだけで、となりへ1つずつしか動かない', () => { let ok = true, n = 0; for (let sd = 1; sd <= 20; sd++) { reset(sd, { spawn: false, fixedV: 0.6 }); const w = spawnWave(1000); w.rows.forEach((rw, i) => { const ks = G.ents.filter(e => e.kind === 'kyuri' && e.d === rw.d), lanes = new Set(ks.map(e => e.x)); ok = ok && ks.length === 4 && lanes.size === 2 && !lanes.has(LANES[rw.open]) && (i === 0 || Math.abs(rw.open - w.rows[i - 1].open) <= 1); n++; }); } return [ok && n === 20 * WAVE_ROWS, '20通り × ' + WAVE_ROWS + '列を確かめた']; });
+  T('通れる列をたどると、1つも拾わずに抜けられて、どや顔が出る', () => { fresh(); const w = spawnWave(S.scroll + 900); let ann = false, doya = false, big = false; sim(12, () => { follow(w)(); ann = ann || w.ann; if (G.react) { if (G.react.kind === 'doya') doya = true; else big = true; } }); return [w.done && ann && doya && !big && G.kyuri === 0 && G.dodged === 1 && G.bonus >= 300, '拾った数 ' + G.kyuri + '、知らせが出た ' + ann + '、どや顔 ' + doya + '、ボーナス ' + G.bonus]; });
+  T('大群の中を何もせずに走ると、きゅうりを拾う(どや顔は出ない)', () => { fresh(); const w = spawnWave(S.scroll + 900); let doya = false; sim(12, () => { doya = doya || (G.react && G.react.kind === 'doya'); }); return [w.done && G.kyuri >= 1 && !doya && G.dodged === 0 && G.mode === 'play', '拾った数 ' + G.kyuri]; });
+  T('大群のきゅうりは、ふつうのジャンプではよけられない(高い所にもある)', () => { fresh(); const w = spawnWave(S.scroll + 900), rw = w.rows[0], L = rw.open === 0 ? 1 : 0; S.txRaw = LANES[L]; let j = false; sim(4, () => { const ez = rw.d - S.scroll; if (!j && ez < 130 && ez > 80) { j = true; jump(); } }); return [j && G.kyuri >= 1, 'ジャンプした ' + j + '、拾った数 ' + G.kyuri]; });
+  T('うまい自動操作は、10回のうち8回以上、大群を1つも拾わずに抜ける', () => { let n = 0; for (let sd = 1; sd <= 10; sd++) { reset(sd * 7, { spawn: false, fixedV: 0.9 }); S.v = 0.9; S.g = gaitAt(0.9); const w = spawnWave(S.scroll + 1500), p = makePilot(SELF, { seed: sd }); for (let i = 0; i < 60 * 12 && !w.done; i++) { p(1 / 60); step(1 / 60); } if (w.done && G.kyuri === 0) n++; } return [n >= 8, '拾わずに抜けた ' + n + '/10回']; });
+  T('最初の大群は、走り始めて35秒から50秒の間に来る', () => { const ts = []; for (let sd = 1; sd <= 5; sd++) { reset(sd * 11); const p = makePilot(SELF, { seed: sd }); let t = 0, at = -1; while (t < 70 && G.mode === 'play' && at < 0) { p(1 / 60); step(1 / 60); t += 1 / 60; if (G.waves.length && G.waves[0].ann) at = t; } ts.push(+at.toFixed(0)); } return [ts.every(x => x >= 35 && x <= 50), '知らせが出た秒: ' + ts.join(' ')]; });
+
   // --- そのほか ---
   T('一時停止の間は進まない', () => { fresh(); sim(1); G.paused = true; const a = S.scroll, t = G.time; sim(2); const stopped = S.scroll === a && G.time === t; G.paused = false; sim(1); return [stopped && S.scroll > a, '止まった ' + stopped]; });
   T('仲間の数と、ボーナスで得点が決まる', () => { fresh(); give(5); G.bonus = 40; const ok = Math.abs(mult() - 1.5) < 1e-9 && score() === Math.round(Math.floor(S.scroll / 100) * 1.5) + 5 + 40; return [ok, '倍率 ' + mult().toFixed(1) + '、得点 ' + score()]; });
@@ -1971,7 +2036,7 @@ function selfTest() {
 }
 
 const SELF = { G, S, swipe, jump, slide, laneFlick, count, HERD_MAX };
-window.gameProto = { G, S, AU, WK, VER, loadRecs, addRec, addFx, WALL_MAX, reset, step, start, startAuto, jump, slide, swipe, wallGo, wallcat, pressJump, pressSlide, laneFlick, makePilot, react, selfTest, renderMs, showTitle, showPause, resume, stray, box, bike, barrier, tarp, item, fishLine, join, count, mult, score, slotOf, HERD_MAX };
+window.gameProto = { G, S, AU, WK, VER, spawnWave, gaitAt, loadRecs, addRec, addFx, WALL_MAX, reset, step, start, startAuto, jump, slide, swipe, wallGo, wallcat, pressJump, pressSlide, laneFlick, makePilot, react, selfTest, renderMs, showTitle, showPause, resume, stray, box, bike, barrier, tarp, item, fishLine, join, count, mult, score, slotOf, HERD_MAX };
 window.catProto = { S, pose, gaitAt, selfCheck, smoothCheck, update };   // 猫の動きの確認用
 showTitle(); resize();
 { const m = /[?&]auto=(pilot|idle|1)/.exec(location.search); if (m) startAuto(m[1] === 'idle' ? 'idle' : 'pilot'); }   // 住所の最後に ?auto=1 を付けると、最初からおまかせで動く
