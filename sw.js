@@ -1,5 +1,5 @@
 // ネットがあるときは新しい版を取りに行き、ないときは前に保存した版を使う
-const CACHE = 'neko-e896a6ad58';
+const CACHE = 'neko-5cf8123005';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
